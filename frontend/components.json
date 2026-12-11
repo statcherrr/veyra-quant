@@ -1,0 +1,11 @@
+{
+  "$schema": "https://ui.shadcn.com/components/schema.json",
+  "style": "new-york",
+  "tailwind": "tailwindcss",
+  "aliases": {
+    "components": "@/components",
+    "utils": "@/lib/utils"
+  },
+  "iconLibrary": "lucide-react",
+  "module": "components"
+}
