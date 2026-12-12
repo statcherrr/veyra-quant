@@ -9,7 +9,7 @@ type TooltipProps = {
   children: React.ReactNode;
   text: string;
   placement?: "top" | "bottom" | "left" | "right";
-  className?: string;
+  className: string
 };
 
 export function Tooltip({ children, text, placement = "top", className }: TooltipProps) {

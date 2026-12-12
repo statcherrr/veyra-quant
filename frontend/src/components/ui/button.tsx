@@ -8,7 +8,7 @@ type ButtonProps = {
   variant?: "primary" | "secondary" | "ghost";
   size?: "sm" | "md" | "lg";
   disabled?: boolean;
-  className?: string;
+  className: string
   asChild?: boolean;
   children?: React.ReactNode;
 };

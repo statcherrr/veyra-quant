@@ -19,7 +19,7 @@ export function KpiCard({ label, value, delta, subtitle, className }: KpiCardPro
   ) : null;
 
   return (
-    <Card variant="light" className={className}>
+    <Card variant="white" className={className}>
       <div className="p-5">
         <p className="text-xs font-medium text-muted uppercase tracking-wider">{label}</p>
         <p className="text-2xl font-bold text-foreground">{typeof value === "number" ? `$${value.toLocaleString()}` : value}</p>

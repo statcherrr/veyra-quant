@@ -7,7 +7,7 @@ type EmptyStateProps = {
   title?: string;
   description?: string;
   icon?: React.ComponentType<{ className?: string }>;
-  className?: string;
+  className: string
   CTAText?: string;
   onCTA?: () => void;
 };

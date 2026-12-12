@@ -34,6 +34,6 @@ def get_db():
 def init_db():
     """Initialize the database by creating all tables."""
     # Import all models to register them with Base.metadata
-    from app.models import instrument, strategy, backtest, experiment, regime  # noqa: F401
+    from app.models import instrument, strategy, backtest, experiment, regime, price_bar  # noqa: F401
 
     Base.metadata.create_all(bind=engine)

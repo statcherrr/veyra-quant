@@ -6,7 +6,7 @@ import { useState } from "react";
 /* Themed Donut chart using simple SVG - no Recharts type issues */
 type DonutProps = {
   data: { name: string; value: number }[];
-  className?: string;
+  className: string;
 };
 
 export function Donut({ data, className }: DonutProps) {

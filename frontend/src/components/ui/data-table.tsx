@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 type DataTableProps = {
   headers: string[];
   rows: any[];
-  className?: string;
+  className: string
   onSort?: (column: string) => void;
   initialSort?: { column: string; direction: "asc" | "desc" };
 };

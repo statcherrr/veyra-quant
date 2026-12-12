@@ -9,7 +9,7 @@ type ErrorStateProps = {
   description: string;
   retry?: string;
   onRetry?: () => void;
-  className?: string;
+  className: string
   children?: React.ReactNode;
 };
 

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 type SkeletonProps = {
   width?: string | number;
   height?: string | number;
-  className?: string;
+  className: string
   rounded?: boolean;
   children?: React.ReactNode;
 };
@@ -24,9 +24,9 @@ export function Skeleton({ width = "100%", height = "1rem", className, rounded =
 
 /* Skeleton with specific shapes */
 export function SkeletonAvatar(size = "40") {
-  return <Skeleton width={size} height={size} rounded={false} />;
+  return <Skeleton width={size} height={size} rounded={false} className={""} />;
 }
 
 export function SkeletonLine(width = "100%", height = "1.25rem") {
-  return <Skeleton width={width} height={height} rounded={false} />;
+  return <Skeleton width={width} height={height} rounded={false} className={""} />;
 }
