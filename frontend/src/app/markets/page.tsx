@@ -1,219 +1,393 @@
-"use client"
-/*! tailwindcss 4.3.3 | MIT License | https://tailwindcss.com */
-import { useState, useEffect, useRef } from "react";
-import { fetchPaginated } from "@/lib/api";
+"use client";
 
-export default function Markets() {
-  const [instruments, setInstruments] = useState<any[]>([]);
-  const [filtered, setFiltered] = useState<any[]>([]);
-  const [search, setSearch] = useState("");
-  const [assetClass, setAssetClass] = useState<string>("");
-  const [frequency, setFrequency] = useState("daily");
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Search } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { PriceChart, type Bar } from "@/components/chart/price-chart";
+
+type Instrument = {
+  symbol: string;
+  name: string;
+  asset_class?: string | null;
+  last_close?: number | null;
+  day_change_pct?: number | null;
+};
+
+type RawBar = {
+  t: string;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+};
+
+type History = {
+  bars: RawBar[];
+  meta: {
+    symbol: string;
+    interval: string;
+    range: string;
+    source: string;
+    fetched_at: string | null;
+    bar_count: number;
+  };
+};
+
+type Load<T> =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ok"; data: T };
+
+async function getJson<T>(path: string): Promise<T> {
+  const r = await fetch(path, { headers: { Accept: "application/json" } });
+  if (!r.ok) {
+    let msg = `Request failed (${r.status})`;
+    try {
+      const j = (await r.json()) as { detail?: unknown };
+      if (typeof j.detail === "string") msg = j.detail;
+    } catch {
+      /* keep default message */
+    }
+    throw new Error(msg);
+  }
+  return (await r.json()) as T;
+}
+
+const isNum = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+const fmt = (n: number) =>
+  n.toLocaleString("en-US", { maximumFractionDigits: Math.abs(n) < 10 ? 4 : 2 });
+
+function toBars(raw: RawBar[]): Bar[] {
+  const map = new Map<string, Bar>();
+  for (const b of raw) {
+    if (!isNum(b.open) || !isNum(b.high) || !isNum(b.low) || !isNum(b.close)) continue;
+    const time = b.t.slice(0, 10);
+    map.set(time, {
+      time,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+      volume: isNum(b.volume) ? b.volume : null,
+    });
+  }
+  return [...map.values()].sort((a, b) => (a.time < b.time ? -1 : 1));
+}
+
+function Delta({ value }: { value: number | null | undefined }) {
+  if (!isNum(value)) return <span className="text-muted">—</span>;
+  const up = value >= 0;
+  return (
+    <span
+      className={`num rounded-full px-2 py-0.5 text-xs font-medium ${
+        up ? "bg-positive/15 text-positive" : "bg-negative/15 text-negative"
+      }`}
+    >
+      {up ? "+" : ""}
+      {value.toFixed(2)}%
+    </span>
+  );
+}
+
+function Pills<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="inline-flex rounded-full bg-card-muted p-1">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          onClick={() => onChange(o.value)}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+            value === o.value ? "bg-ink text-ink-foreground" : "text-foreground/70 hover:text-foreground"
+          }`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+        active
+          ? "border-transparent bg-ink text-ink-foreground"
+          : "border-border text-foreground/70 hover:bg-card-muted"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+const RANGES = [
+  { value: "1mo", label: "1M" },
+  { value: "3mo", label: "3M" },
+  { value: "6mo", label: "6M" },
+  { value: "1y", label: "1Y" },
+  { value: "5y", label: "5Y" },
+  { value: "max", label: "Max" },
+] as const;
+
+const INTERVALS = [
+  { value: "1d", label: "D" },
+  { value: "1wk", label: "W" },
+  { value: "1mo", label: "M" },
+] as const;
+
+function MarketsContent() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  const [list, setList] = useState<Load<Instrument[]>>({ status: "loading" });
+  const [history, setHistory] = useState<Load<History>>({ status: "loading" });
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [query, setQuery] = useState("");
+  const [assetClass, setAssetClass] = useState("all");
+  const [range, setRange] = useState<string>("1y");
+  const [interval, setInterval] = useState<string>("1d");
+  const [chartType, setChartType] = useState<"candles" | "line">("candles");
+  const [sma20, setSma20] = useState(false);
+  const [sma50, setSma50] = useState(false);
+  const [ema20, setEma20] = useState(false);
+  const [bb, setBb] = useState(false);
+  const [rsiOn, setRsiOn] = useState(false);
 
   useEffect(() => {
-    async function loadData() {
-      try {
-        const data = await fetchPaginated<any>("/markets/", {
-          asset_class: assetClass || undefined,
-          search,
-        });
-        setInstruments(data.items);
-        setFiltered(data.items);
-        setIsLoading(false);
-      } catch (err) {
-        console.error("Markets load error:", err);
-        setError(err instanceof Error ? err.message : "Unknown error");
-        setIsLoading(false);
-      }
-    }
+    let cancelled = false;
+    getJson<{ items?: Instrument[] } | Instrument[]>("/v1/markets/")
+      .then((json) => {
+        if (cancelled) return;
+        const items = Array.isArray(json) ? json : (json.items ?? []);
+        setList({ status: "ok", data: items });
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setList({ status: "error", message: e.message });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
-    loadData();
-  }, [search, assetClass]);
+  const instruments = list.status === "ok" ? list.data : [];
+  const symbol = searchParams.get("symbol") ?? instruments[0]?.symbol ?? null;
+  const selected = instruments.find((i) => i.symbol === symbol) ?? null;
 
-  // Filter instruments
-  const displayed = filtered.filter((inst: any) => {
-    const matchesSearch = !search || 
-      inst.symbol.toLowerCase().includes(search.toLowerCase()) || 
-      (inst.name && inst.name.toLowerCase().includes(search.toLowerCase()));
-    const matchesAsset = !assetClass || inst.asset_class === assetClass;
-    return matchesSearch && matchesAsset;
+  useEffect(() => {
+    if (!symbol) return;
+    let cancelled = false;
+    setHistory({ status: "loading" });
+    getJson<History>(
+      `/v1/markets/${encodeURIComponent(symbol)}/history?interval=${interval}&range=${range}`,
+    )
+      .then((data) => {
+        if (!cancelled) setHistory({ status: "ok", data });
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setHistory({ status: "error", message: e.message });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [symbol, interval, range, reloadKey]);
+
+  const bars = useMemo(
+    () => (history.status === "ok" ? toBars(history.data.bars) : []),
+    [history],
+  );
+
+  const classes = useMemo(
+    () => ["all", ...new Set(instruments.map((i) => i.asset_class).filter((c): c is string => !!c))],
+    [instruments],
+  );
+
+  const filtered = instruments.filter((i) => {
+    const q = query.trim().toLowerCase();
+    const matchQ = !q || i.symbol.toLowerCase().includes(q) || i.name.toLowerCase().includes(q);
+    const matchC = assetClass === "all" || i.asset_class === assetClass;
+    return matchQ && matchC;
   });
 
-  // Pre-compute change percentage display strings
-  const displayedWithChange = displayed.map(inst => ({
-    ...inst,
-    change_percent_number: Number(inst.change_percent) || 0,
-  }));
+  const last = bars[bars.length - 1];
+  const prev = bars[bars.length - 2];
+  const change = last && prev && prev.close !== 0 ? ((last.close - prev.close) / prev.close) * 100 : null;
 
-  if (isLoading) {
-    return (
-      <main className="min-h-screen bg-background p-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-center py-12">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-accent"></div>
-            <p className="mt-4 text-sm text-muted">Loading markets...</p>
-          </div>
-        </div>
-      </main>
-    );
-  }
-
-  if (error) {
-    return (
-      <main className="min-h-screen p-8">
-        <div className="max-w-7xl mx-auto text-center">
-          <p className="text-negative text-lg mb-4">Error loading markets</p>
-          <button 
-            onClick={() => window.location.reload()}
-            className="btn btn-primary mt-4"
-          >
-            Retry
-          </button>
-        </div>
-      </main>
-    );
-  }
+  const select = (s: string) =>
+    router.replace(`${pathname}?symbol=${encodeURIComponent(s)}`, { scroll: false });
 
   return (
-    <main className="bg-background p-8">
-      <div className="max-w-7xl mx-auto">
-        <header className="mb-8">
-          <h1 className="text-3xl font-bold text-foreground">
-            Markets
-          </h1>
-          <p className="text-muted mt-1">
-            Multi-market instrument exploration
-          </p>
-        </header>
-
-        {/* Search and Filters */}
-        <div className="card mb-6 p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-sm text-muted mb-1">Search</label>
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search symbols or names..."
-                className="input"
-              />
-            </div>
-            <div>
-              <label className="block text-sm text-muted mb-1">Asset Class</label>
-              <select
-                value={assetClass || ""}
-                onChange={(e) => setAssetClass(e.target.value as any)}
-                className="select"
-              >
-                <option value="">All Asset Classes</option>
-                <option value="equity">Equity</option>
-                <option value="forex">Forex</option>
-                <option value="crypto">Crypto</option>
-                <option value="commodity">Commodity</option>
-                <option value="etf">ETF</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm text-muted mb-1">Frequency</label>
-              <select
-                value={frequency}
-                onChange={(e) => setFrequency(e.target.value)}
-                className="select"
-              >
-                <option value="daily">Daily</option>
-                <option value="hourly">Hourly</option>
-                <option value="minute">Minute</option>
-              </select>
-            </div>
-            <div></div>
-          </div>
-        </div>
-
-        {/* Instruments Table */}
-        <div>
-          {displayed.length === 0 && (
-            <p className="text-muted text-sm">
-              No instruments match your criteria. Try adjusting filters.
-            </p>
-          )}
-          
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-md">
-              <thead>
-                <tr>
-                  <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                    Symbol
-                  </th>
-                  <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                    Name
-                  </th>
-                  <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                    Asset Class
-                  </th>
-                  <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                    Exchange
-                  </th>
-                  <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                    Price
-                  </th>
-                  <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                    Change
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {displayed.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center py-8 text-muted">
-                      No instruments found
-                    </td>
-                  </tr>
-                ) : (
-                  displayed.map((inst: any, idx: number) => (
-                    <tr key={idx} className="border-b">
-                      <td className="font-medium text-foreground">
-                        {inst.symbol}
-                      </td>
-                      <td>{inst.name || "-"}</td>
-                      <td>
-                        <span 
-                          className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
-                          style={{ backgroundColor: "hsl(var(--accent-light))", color: "hsl(var(--accent))" }}
-                        >
-                          {inst.asset_class || "-"}
-                        </span>
-                      </td>
-                      <td>{inst.exchange || "-"}</td>
-                      <td className="font-medium text-foreground">{inst.last_price || "—"}</td>
-                      <td>
-                        {Number(inst.change_percent) >= 0 ? (
-                          <span className="text-positive">
-                            +{Number(inst.change_percent).toFixed(2)}%
-                          </span>
-                        ) : (
-                          <span className="text-negative">
-                            {Number(inst.change_percent).toFixed(2)}%
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* No results message */}
-        {displayed.length === 0 && !isLoading && (
-          <p className="mt-4 text-center text-sm text-muted">
-            No instruments match your criteria. Try adjusting filters.
-          </p>
-        )}
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-4xl font-semibold tracking-tight">Markets</h1>
+        <p className="mt-1 text-sm text-muted">Historical prices and technical indicators</p>
       </div>
-    </main>
+
+      <div className="grid gap-6 lg:grid-cols-[340px_1fr]">
+        <Card variant="white" className="p-4">
+          <div className="relative mb-3">
+            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search symbol or name"
+              className="w-full rounded-full border border-border bg-card-muted py-2 pl-9 pr-3 text-sm outline-none placeholder:text-muted focus:border-accent"
+            />
+          </div>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {classes.map((c) => (
+              <Chip key={c} active={assetClass === c} onClick={() => setAssetClass(c)}>
+                {c === "all" ? "All" : c}
+              </Chip>
+            ))}
+          </div>
+
+          {list.status === "loading" && <div className="h-40 animate-pulse rounded-2xl bg-card-muted" />}
+          {list.status === "error" && (
+            <div className="rounded-2xl bg-negative/10 p-4 text-sm text-negative">
+              Could not load instruments: {list.message}
+              <button onClick={() => setReloadKey((k) => k + 1)} className="ml-2 underline">
+                Retry
+              </button>
+            </div>
+          )}
+          {list.status === "ok" && filtered.length === 0 && (
+            <p className="p-4 text-center text-sm text-muted">No instruments match.</p>
+          )}
+          <ul className="max-h-[620px] space-y-1 overflow-y-auto">
+            {filtered.map((i) => (
+              <li key={i.symbol}>
+                <button
+                  onClick={() => select(i.symbol)}
+                  className={`flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left transition ${
+                    i.symbol === symbol ? "bg-ink text-ink-foreground" : "hover:bg-card-muted"
+                  }`}
+                >
+                  <span>
+                    <span className="num block text-sm font-semibold">{i.symbol}</span>
+                    <span className={`block text-xs ${i.symbol === symbol ? "opacity-70" : "text-muted"}`}>
+                      {i.name}
+                    </span>
+                  </span>
+                  <span className="text-right">
+                    <span className="num block text-sm">{isNum(i.last_close) ? fmt(i.last_close) : "—"}</span>
+                    {i.symbol !== symbol && <Delta value={i.day_change_pct} />}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card variant="white" className="p-6">
+          {list.status === "loading" ? (
+            <div className="h-[440px] animate-pulse rounded-2xl bg-card-muted" />
+          ) : !symbol ? (
+            <div className="rounded-2xl border border-dashed border-border p-10 text-center">
+              <p className="font-medium">No instruments loaded</p>
+              <p className="mt-1 text-sm text-muted">Add instruments to the database to chart them.</p>
+            </div>
+          ) : (
+            <>
+              <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <div className="num text-2xl font-semibold">{symbol}</div>
+                  <div className="text-sm text-muted">{selected?.name ?? ""}</div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="num text-3xl font-semibold">{last ? fmt(last.close) : "—"}</span>
+                  <Delta value={change} />
+                </div>
+              </div>
+
+              <div className="mb-3 flex flex-wrap items-center gap-3">
+                <Pills value={range} options={[...RANGES]} onChange={setRange} />
+                <Pills value={interval} options={[...INTERVALS]} onChange={setInterval} />
+                <Pills
+                  value={chartType}
+                  options={[
+                    { value: "candles", label: "Candles" },
+                    { value: "line", label: "Line" },
+                  ]}
+                  onChange={setChartType}
+                />
+              </div>
+              <div className="mb-4 flex flex-wrap gap-1.5">
+                <Chip active={sma20} onClick={() => setSma20((v) => !v)}>SMA 20</Chip>
+                <Chip active={sma50} onClick={() => setSma50((v) => !v)}>SMA 50</Chip>
+                <Chip active={ema20} onClick={() => setEma20((v) => !v)}>EMA 20</Chip>
+                <Chip active={bb} onClick={() => setBb((v) => !v)}>Bollinger</Chip>
+                <Chip active={rsiOn} onClick={() => setRsiOn((v) => !v)}>RSI 14</Chip>
+              </div>
+
+              {history.status === "loading" && <div className="h-[440px] animate-pulse rounded-2xl bg-card-muted" />}
+              {history.status === "error" && (
+                <div className="rounded-2xl bg-negative/10 p-6 text-sm text-negative">
+                  <p className="font-medium">Could not load price history</p>
+                  <p className="mt-1">{history.message}</p>
+                  <button onClick={() => setReloadKey((k) => k + 1)} className="mt-3 underline">
+                    Retry
+                  </button>
+                </div>
+              )}
+              {history.status === "ok" && bars.length === 0 && (
+                <div className="rounded-2xl border border-dashed border-border p-10 text-center">
+                  <p className="font-medium">No bars returned</p>
+                  <p className="mt-1 text-sm text-muted">The data source had nothing for this range.</p>
+                </div>
+              )}
+              {history.status === "ok" && bars.length > 0 && (
+                <>
+                  <PriceChart
+                    bars={bars}
+                    chartType={chartType}
+                    showSma20={sma20}
+                    showSma50={sma50}
+                    showEma20={ema20}
+                    showBb={bb}
+                    showRsi={rsiOn}
+                  />
+                  <p className="num mt-3 text-xs text-muted">
+                    Source: {history.data.meta.source}
+                    {history.data.meta.fetched_at ? ` · fetched ${history.data.meta.fetched_at}` : ""} ·{" "}
+                    {bars.length} bars · indicators computed in the browser for display
+                  </p>
+                </>
+              )}
+            </>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+export default function MarketsPage() {
+  return (
+    <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-card-muted" />}>
+      <MarketsContent />
+    </Suspense>
   );
 }

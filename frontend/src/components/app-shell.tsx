@@ -40,7 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen">
-      <header className="fixed inset-x-0 top-0 z-40 px-4 pt-4 md:px-8">
+      <header className="fixed inset-x-0 top-0 z-40 bg-background/85 px-4 pb-3 pt-4 backdrop-blur md:px-8">
         <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4">
           <Link href="/" className="flex shrink-0 items-center gap-3">
             <span className="flex size-11 items-center justify-center rounded-2xl bg-ink text-ink-foreground">
