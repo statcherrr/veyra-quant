@@ -1,543 +1,370 @@
-"use client"
-/*! tailwindcss 4.3.3 | MIT License | https://tailwindcss.com */
-import { useState, useEffect, useRef } from "react";
-import { fetchPaginated, fetchPost } from "@/lib/api";
+"use client";
 
-export default function Backtesting() {
-  // Safely parse query parameters (works in both server and client contexts)
-  function getQueryParam(name: string, defaultValue: string): string {
-    // Server-side: return default during initial render
-    if (typeof window === "undefined") return defaultValue;
-    // Client-side: parse from URL
-    const searchParams = new URLSearchParams(window.location.search);
-    return searchParams.get(name) || defaultValue;
+import { useEffect, useMemo, useState } from "react";
+import { Play } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Loader } from "@/components/ui/loader";
+import { strategyLabel } from "@/lib/format";
+import { EquityChart } from "@/components/chart/equity-chart";
+
+type StrategyInfo = {
+  id: number;
+  name: string;
+  description: string | null;
+  params: Record<string, number>;
+};
+type Instrument = { id: number; symbol: string; name: string };
+type Metrics = Record<string, number | null | Record<string, unknown>>;
+type Trade = {
+  id: string;
+  entry_date: string;
+  exit_date: string | null;
+  entry_price: number | null;
+  exit_price: number | null;
+  quantity: number | null;
+  pnl: number | null;
+  return_pct: number | null;
+  fees: number | null;
+  bars_held: number;
+  open: boolean;
+};
+type EquityPoint = { t: string; equity: number | null; drawdown: number | null };
+type Result = {
+  id: number;
+  status: string;
+  strategy: { name: string | null };
+  instrument: { symbol: string | null };
+  metrics: Metrics;
+  equity_curve: EquityPoint[];
+  trades: Trade[];
+  run: {
+    params: Record<string, number>;
+    bars: number;
+    start: string;
+    end: string;
+    data_source: string;
+    data_fetched_at: string | null;
+    warnings: string[];
+    benchmark: { t: string; equity: number }[];
+    benchmark_note: string;
+  };
+};
+
+const isNum = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+const pct = (n: unknown, d = 1) => (isNum(n) ? `${(n * 100).toFixed(d)}%` : "—");
+const money = (n: unknown) =>
+  isNum(n) ? n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }) : "—";
+const ratio = (n: unknown) => (isNum(n) ? n.toFixed(2) : "—");
+const px = (n: unknown) => (isNum(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "—");
+
+const today = () => new Date().toISOString().slice(0, 10);
+const yearsAgo = (y: number) => {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - y);
+  return d.toISOString().slice(0, 10);
+};
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init });
+  const body: unknown = await r.json().catch(() => null);
+  if (!r.ok) {
+    const detail = (body as { detail?: unknown } | null)?.detail;
+    throw new Error(typeof detail === "string" ? detail : `Request failed (${r.status})`);
   }
-  const strategyParam = getQueryParam("strategy", "ma_crossover");
-  const instrumentParam = getQueryParam("instrument", "");
-  const capitalParam = getQueryParam("capital", "100000");
-  const frequencyParam = getQueryParam("frequency", "daily");
+  return body as T;
+}
 
-  const [instruments, setInstruments] = useState<any[]>([]);
-  const [selectedInstrument, setSelectedInstrument] = useState<any | null>(null);
-  const [selectedStrategy, setSelectedStrategy] = useState<string>(strategyParam || "ma_crossover");
-  const [capital, setCapital] = useState(Number(capitalParam) || 100000);
-  const [frequency, setFrequency] = useState(frequencyParam || "daily");
-  const [dateRange, setDateRange] = useState<{ start: string; end: string }>(
-    {
-      start: "2026-01-01",
-      end: "2026-12-31",
-    },
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+      {children}
+      {hint && <span className="mt-1 block text-[11px] text-muted">{hint}</span>}
+    </label>
   );
-  const [isRunning, setIsRunning] = useState(false);
-  const [backtestResult, setBacktestResult] = useState<any>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+}
+
+const inputCls =
+  "num w-full rounded-xl border border-border bg-card-muted px-3 py-2 text-sm outline-none focus:border-accent";
+
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "pos" | "neg" }) {
+  return (
+    <div className="rounded-2xl bg-card-muted p-4">
+      <div className="text-xs text-muted">{label}</div>
+      <div className={`num mt-1 text-xl font-semibold ${tone === "pos" ? "text-positive" : tone === "neg" ? "text-negative" : ""}`}>
+        {value}
+      </div>
+    </div>
+  );
+}
+
+export default function BacktestingPage() {
+  const [strategies, setStrategies] = useState<StrategyInfo[]>([]);
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [boot, setBoot] = useState<{ loading: boolean; error: string | null }>({ loading: true, error: null });
+
+  const [strategyId, setStrategyId] = useState<number | null>(null);
+  const [instrumentId, setInstrumentId] = useState<number | null>(null);
+  const [interval, setIntervalV] = useState("1d");
+  const [start, setStart] = useState(yearsAgo(2));
+  const [end, setEnd] = useState(today());
+  const [capital, setCapital] = useState("100000");
+  const [commission, setCommission] = useState("0.10");
+  const [slippage, setSlippage] = useState("0.05");
+  const [positionSize, setPositionSize] = useState("100");
+  const [riskFree, setRiskFree] = useState("0");
+  const [params, setParams] = useState<Record<string, string>>({});
+
+  const [running, setRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
 
   useEffect(() => {
-    async function loadData() {
-      try {
-        // Fetch instruments
-        const marketsData = await fetchPaginated<any>("/markets/");
-        setInstruments(marketsData.items);
+    let cancelled = false;
+    Promise.all([
+      api<{ items: StrategyInfo[] }>("/v1/backtesting/strategy-params"),
+      api<{ items?: Instrument[] } | Instrument[]>("/v1/markets/"),
+    ])
+      .then(([s, m]) => {
+        if (cancelled) return;
+        const inst = Array.isArray(m) ? m : (m.items ?? []);
+        setStrategies(s.items);
+        setInstruments(inst);
+        setStrategyId(s.items[0]?.id ?? null);
+        setInstrumentId(inst[0]?.id ?? null);
+        setBoot({ loading: false, error: null });
+      })
+      .catch((e: Error) => !cancelled && setBoot({ loading: false, error: e.message }));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-        // Select instrument if provided in URL
-        if (instrumentParam && instruments.length > 0) {
-          const inst = instruments.find((i: any) => i.symbol === instrumentParam);
-          if (inst) setSelectedInstrument(inst);
-        } else if (instruments.length > 0 && !selectedInstrument) {
-          setSelectedInstrument(instruments[0]);
-        }
+  const strategy = useMemo(() => strategies.find((s) => s.id === strategyId) ?? null, [strategies, strategyId]);
 
-        setIsLoading(false);
-      } catch (err) {
-        console.error("Backtesting load error:", err);
-        setError(err instanceof Error ? err.message : "Unknown error");
-        setIsLoading(false);
-      }
-    }
+  useEffect(() => {
+    if (!strategy) return;
+    setParams(Object.fromEntries(Object.entries(strategy.params).map(([k, v]) => [k, String(v)])));
+  }, [strategy]);
 
-    loadData();
-  }, [selectedInstrument]);
-
-  // Strategy configs for parameter display
-  const strategyConfigs: Record<string, {
-    name: string;
-    description: string;
-    parameters: any[];
-  }> = {
-    "ma_crossover": {
-      name: "Moving Average Crossover",
-      description: "Crosses short and long moving averages to generate signals",
-      parameters: [
-        { name: "short_window", label: "Short MA Window", type: "number", value: 10, min: 1, max: 50 },
-        { name: "long_window", label: "Long MA Window", type: "number", value: 30, min: 1, max: 200 },
-      ],
-    },
-    "momentum": {
-      name: "Momentum",
-      description: "Momentum strategy based on price changes",
-      parameters: [
-        { name: "lookback", label: "Lookback Period", type: "number", value: 20, min: 1, max: 100 },
-      ],
-    },
-    "mean_reversion": {
-      name: "Mean Reversion",
-      description: "Bets on price returning to mean",
-      parameters: [
-        { name: "window", label: "Lookback Window", type: "number", value: 20, min: 1, max: 100 },
-        { name: "deviation", label: "Deviation Threshold", type: "number", value: 2, min: 1, max: 5 },
-      ],
-    },
-    "rsi": {
-      name: "RSI Strategy",
-      description: "RSI mean reversion or momentum approach",
-      parameters: [
-        { name: "period", label: "RSI Period", type: "number", value: 14, min: 1, max: 50 },
-        { name: "oversold", label: "Oversold Level", type: "number", value: 30, min: 0, max: 50 },
-        { name: "overbought", label: "Overbought Level", type: "number", value: 70, min: 50, max: 100 },
-      ],
-    },
-    "bollinger": {
-      name: "Bollinger Band",
-      description: "Mean reversion using Bollinger Band width",
-      parameters: [
-        { name: "window", label: "Moving Average Window", type: "number", value: 20, min: 1, max: 100 },
-        { name: "num_std", label: "Num Standard Deviations", type: "number", value: 2, min: 1, max: 5 },
-      ],
-    },
-    "breakout": {
-      name: "Breakout",
-      description: "Trades on price breaking above resistance",
-      parameters: [
-        { name: "lookback", label: "Lookback Period", type: "number", value: 20, min: 1, max: 100 },
-        { name: "breakout_type", label: "Breakout Type", type: "select", options: ["above", "below"] },
-      ],
-    },
-    "buy_hold": {
-      name: "Buy & Hold",
-      description: "Baseline benchmark - buy and hold asset",
-      parameters: [],
-    },
-  };
-
-  const [transactionCost, setTransactionCost] = useState(0);
-  const [slippage, setSlippage] = useState(0);
-  const [includeCosts, setIncludeCosts] = useState(true);
-
-  // Check if we have required inputs
-  const hasRequiredInputs = selectedInstrument && selectedStrategy;
-
-  const runBacktest = async () => {
-    setIsRunning(true);
-    setError(null);
-    
+  async function run() {
+    if (!strategy || instrumentId === null) return;
+    setRunning(true);
+    setRunError(null);
     try {
-      // Validate required inputs
-      if (!selectedInstrument || !selectedStrategy) {
-        throw new Error("Please select an instrument and strategy");
+      const numericParams: Record<string, number> = {};
+      for (const [k, v] of Object.entries(params)) {
+        const n = Number(v);
+        if (v.trim() === "" || !Number.isFinite(n)) throw new Error(`Parameter "${k}" must be a number`);
+        numericParams[k] = n;
       }
-
-      const result = await fetchPost<any, any>("/backtesting/", {
-          instrument_id: selectedInstrument.id,
-          strategy_id: selectedStrategy === "ma_crossover" ? 1 : 
-                    selectedStrategy === "momentum" ? 2 :
-                    selectedStrategy === "mean_reversion" ? 3 :
-                    selectedStrategy === "rsi" ? 4 :
-                    selectedStrategy === "bollinger" ? 5 :
-                    selectedStrategy === "breakout" ? 6 : 7,
-          start_date: dateRange.start,
-          end_date: dateRange.end,
-          initial_capital: capital,
-          frequency: frequency,
-          transaction_cost: transactionCost,
-          slippage: slippage,
-        });
-      setBacktestResult(result);
-    } catch (err) {
-      console.error("Backtest error:", err);
-      setError(err instanceof Error ? err.message : "Unknown error");
+      const num = (v: string, name: string) => {
+        const n = Number(v);
+        if (v.trim() === "" || !Number.isFinite(n)) throw new Error(`${name} must be a number`);
+        return n;
+      };
+      const body = {
+        strategy_id: strategy.id,
+        instrument_id: instrumentId,
+        interval,
+        start_date: start,
+        end_date: end,
+        params: numericParams,
+        initial_capital: num(capital, "Initial capital"),
+        commission_pct: num(commission, "Commission") / 100,
+        slippage_pct: num(slippage, "Slippage") / 100,
+        position_size: num(positionSize, "Position size") / 100,
+        risk_free_rate: num(riskFree, "Risk-free rate") / 100,
+      };
+      setResult(await api<Result>("/v1/backtesting/run", { method: "POST", body: JSON.stringify(body) }));
+    } catch (e) {
+      setRunError((e as Error).message);
     } finally {
-      setIsRunning(false);
+      setRunning(false);
     }
-  };
-
-  if (isLoading) {
-    return (
-      <main className="min-h-screen bg-background p-8">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-center py-12">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-accent"></div>
-            <p className="mt-4 text-sm text-muted">Loading backtesting...</p>
-          </div>
-        </div>
-      </main>
-    );
   }
 
-  if (error) {
-    return (
-      <main className="min-h-screen p-8">
-        <div className="max-w-7xl mx-auto text-center">
-          <p className="text-negative text-lg mb-4">Error loading backtesting</p>
-          <button
-            onClick={() => window.location.reload()}
-            className="btn btn-primary mt-4"
-          >
-            Retry
-          </button>
-        </div>
-      </main>
-    );
-  }
+  const m = result?.metrics ?? {};
+  const alpha = isNum(m.total_return) && isNum(m.buy_and_hold_return) ? m.total_return - m.buy_and_hold_return : null;
 
   return (
-    <main className="bg-background p-8">
-      <div className="max-w-7xl mx-auto">
-        <header className="mb-8">
-          <h1 className="text-3xl font-bold text-foreground">
-            Backtesting
-          </h1>
-          <p className="text-muted mt-1">
-            Historical backtest execution through the quant engine
-          </p>
-        </header>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-4xl font-semibold tracking-tight">Backtesting</h1>
+        <p className="mt-1 text-sm text-muted">
+          Signals use data up to each bar&apos;s close and fill at the next bar&apos;s open. Costs apply on every entry and exit.
+        </p>
+      </div>
 
-        {/* Configuration Form */}
-        <section className="card mb-6 p-6">
-          <h2 className="text-xl font-semibold text-foreground mb-4">
-            Backtest Configuration
-          </h2>
+      {boot.loading && (
+        <Card variant="white"><Loader label="Loading setup" /></Card>
+      )}
+      {boot.error && (
+        <Card variant="white" className="text-sm text-negative">Could not load setup data: {boot.error}</Card>
+      )}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              runBacktest();
-            }}
-          >
-            {/* Instrument Selection */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-              <div>
-                <label className="block text-sm text-muted mb-1">
-                  Select Instrument
-                </label>
-                <select
-                  value={selectedInstrument?.symbol || ""}
-                  onChange={(e) => setSelectedInstrument(
-                    instruments.find((i: any) => i.symbol === e.target.value) || null
-                  )}
-                  className="select"
-                >
-                  <option value="">All Instruments</option>
-                  {instruments.map((inst: any) => (
-                    <option key={inst.symbol} value={inst.symbol}>
-                      {inst.symbol} {inst.name || ""}
-                    </option>
-                  ))}
-                </select>
+      {!boot.loading && !boot.error && (
+        <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
+          <Card variant="white" className="space-y-4 self-start">
+            <h2 className="text-lg font-semibold">Configuration</h2>
+
+            <Field label="Instrument">
+              <select className={inputCls} value={instrumentId ?? ""} onChange={(e) => setInstrumentId(Number(e.target.value))}>
+                {instruments.map((i) => (
+                  <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="Strategy" hint={strategy?.description ?? undefined}>
+              <select className={inputCls} value={strategyId ?? ""} onChange={(e) => setStrategyId(Number(e.target.value))}>
+                {strategies.map((s) => (
+                  <option key={s.id} value={s.id}>{strategyLabel(s.name)}</option>
+                ))}
+              </select>
+            </Field>
+
+            {strategy && Object.keys(params).length > 0 && (
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-border p-3">
+                {Object.keys(strategy.params).map((k) => (
+                  <Field key={k} label={k.replace(/_/g, " ")} hint={`default ${strategy.params[k]}`}>
+                    <input className={inputCls} value={params[k] ?? ""} onChange={(e) => setParams((p) => ({ ...p, [k]: e.target.value }))} />
+                  </Field>
+                ))}
               </div>
+            )}
+            {strategy && Object.keys(strategy.params).length === 0 && (
+              <p className="text-xs text-muted">This strategy has no parameters.</p>
+            )}
 
-              <div>
-                <label className="block text-sm text-muted mb-1">
-                  Strategy
-                </label>
-                <select
-                  value={selectedStrategy}
-                  onChange={(e) => setSelectedStrategy(e.target.value)}
-                  className="select"
-                >
-                  <option value="ma_crossover">Moving Average Crossover</option>
-                  <option value="momentum">Momentum</option>
-                  <option value="mean_reversion">Mean Reversion</option>
-                  <option value="rsi">RSI Strategy</option>
-                  <option value="bollinger">Bollinger Band</option>
-                  <option value="breakout">Breakout</option>
-                  <option value="buy_hold">Buy & Hold</option>
-                </select>
-              </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Start"><input type="date" className={inputCls} value={start} max={end} onChange={(e) => setStart(e.target.value)} /></Field>
+              <Field label="End"><input type="date" className={inputCls} value={end} max={today()} onChange={(e) => setEnd(e.target.value)} /></Field>
             </div>
 
-            {/* Date Range */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-              <div>
-                <label className="block text-sm text-muted mb-1">
-                  Start Date
-                </label>
-                <input
-                  type="date"
-                  value={dateRange.start}
-                  onChange={(e) => 
-                    setDateRange({ start: e.target.value, end: dateRange.end })}
-                  className="input"
-                />
-              </div>
-              <div>
-                <label className="block text-sm text-muted mb-1">
-                  End Date
-                </label>
-                <input
-                  type="date"
-                  value={dateRange.end}
-                  onChange={(e) => 
-                    setDateRange({ start: dateRange.start, end: e.target.value })}
-                  className="input"
-                />
-              </div>
-            </div>
+            <Field label="Bar interval">
+              <select className={inputCls} value={interval} onChange={(e) => setIntervalV(e.target.value)}>
+                <option value="1d">Daily</option>
+                <option value="1wk">Weekly</option>
+                <option value="1mo">Monthly</option>
+              </select>
+            </Field>
 
-            {/* Capital */}
-            <div>
-              <label className="block text-sm text-muted mb-1">
-                Initial Capital
-              </label>
-              <input
-                type="number"
-                value={capital}
-                onChange={(e) => setCapital(Number(e.target.value))}
-                min="100"
-                max="10000000"
-                step="100"
-                className="input"
-              />
-            </div>
-
-            {/* Transaction Costs */}
-            <div className="mb-4">
-              <label className="block text-sm text-muted mb-1">
-                Transaction Cost (%)
-              </label>
-              <input
-                type="number"
-                value={transactionCost}
-                onChange={(e) => setTransactionCost(Number(e.target.value))}
-                min="0"
-                max="10"
-                step="0.01"
-                className="input"
-                placeholder="e.g., 0.1 for 0.1%"
-              />
-              <p className="text-xs text-muted ml-2">
-                Per-trade transaction cost as percentage
-              </p>
-            </div>
-
-            {/* Slippage */}
-            <div>
-              <label className="block text-sm text-muted mb-1">
-                Slippage (%)
-              </label>
-              <input
-                type="number"
-                value={slippage}
-                onChange={(e) => setSlippage(Number(e.target.value))}
-                min="0"
-                max="10"
-                step="0.01"
-                className="input"
-                placeholder="e.g., 0.1 for 0.1%"
-              />
-              <p className="text-xs text-muted ml-2">
-                Expected slippage as percentage
-              </p>
-            </div>
-
-            {/* Execution Settings */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-              <div>
-                <label className="block text-sm text-muted mb-1">
-                  Frequency
-                </label>
-                <select
-                  value={frequency}
-                  onChange={(e) => setFrequency(e.target.value)}
-                  className="select"
-                >
-                  <option value="daily">Daily</option>
-                  <option value="hourly">Hourly</option>
-                  <option value="minute">Minute</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm text-muted mb-1">
-                  Include Trading Costs
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeCosts}
-                    onChange={(e) => setIncludeCosts(e.target.checked)}
-                    className="checkbox"
-                  />
-                  <span>Include transaction costs and slippage</span>
-                </label>
-              </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Initial capital ($)"><input className={inputCls} value={capital} onChange={(e) => setCapital(e.target.value)} /></Field>
+              <Field label="Position size (%)" hint="of cash per entry"><input className={inputCls} value={positionSize} onChange={(e) => setPositionSize(e.target.value)} /></Field>
+              <Field label="Commission (%)" hint="per side"><input className={inputCls} value={commission} onChange={(e) => setCommission(e.target.value)} /></Field>
+              <Field label="Slippage (%)" hint="per side"><input className={inputCls} value={slippage} onChange={(e) => setSlippage(e.target.value)} /></Field>
+              <Field label="Risk-free rate (%)" hint="annual, for Sharpe/Sortino"><input className={inputCls} value={riskFree} onChange={(e) => setRiskFree(e.target.value)} /></Field>
             </div>
 
             <button
-              type="submit"
-              disabled={!hasRequiredInputs}
-              className="btn btn-primary w-full"
+              onClick={run}
+              disabled={running || !strategy || instrumentId === null}
+              className="flex w-full items-center justify-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-ink-foreground transition hover:opacity-90 disabled:opacity-50"
             >
-              {isRunning ? "Running Backtest..." : "Run Backtest"}
+              <Play className="size-4" />
+              {running ? "Running…" : "Run backtest"}
             </button>
-          </form>
-        </section>
+            {runError && <p className="rounded-2xl bg-negative/10 p-3 text-sm text-negative">{runError}</p>}
+          </Card>
 
-        {/* Results Section */}
-        {backtestResult && (
-          <section>
-            <div className="grid grid-cols-1 gap-6">
-              {/* Equity Curve */}
-              <div className="card p-6">
-                <h2 className="text-xl font-semibold text-foreground mb-3">
-                  Equity Curve
-                </h2>
-                <div className="chart-container h-64 rounded-lg mb-4">
-                  {/* Equity curve canvas */}
-                  <div
-                    className="relative h-full w-full bg-muted/30 rounded-lg flex items-center justify-center min-h-[200px]"
-                  >
-                    <p className="text-muted text-center py-8">
-                      Equity curve will render here
-                    </p>
-                    <svg
-                      className="absolute top-4 left-4 w-12 h-12 text-accent"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth=""
-                    >
-                      <path d="M3 5h2v7H3zM3 13h6v7H3zM3 21h10v5H3z"></path>
-                    </svg>
-                  </div>
-                </div>
-                <p className="text-muted text-sm mt-2">
-                  Total Return: <span className="font-medium text-positive">—</span>
-                </p>
-              </div>
+          <div className="space-y-6">
+            {!result && !running && (
+              <Card variant="white" className="p-10 text-center">
+                <p className="font-medium">No results yet</p>
+                <p className="mt-1 text-sm text-muted">Choose an instrument and strategy, then run a backtest. Results are saved and appear in Risk Analytics.</p>
+              </Card>
+            )}
+            {running && (
+              <Card variant="white"><Loader label="Running backtest" /></Card>
+            )}
 
-              {/* Performance Metrics */}
-              <div className="card p-6">
-                <h2 className="text-xl font-semibold text-foreground mb-3">
-                  Performance Statistics
-                </h2>
-                
-                <div className="grid grid-cols-2 gap-3 mb-4">
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-wider">Total Return</p>
-                    <p className="text-2xl font-bold text-foreground">—</p>
+            {result && !running && (
+              <>
+                <Card variant="white">
+                  <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <h2 className="text-lg font-semibold">{strategyLabel(result.strategy.name)} on {result.instrument.symbol}</h2>
+                      <p className="num text-xs text-muted">
+                        {result.run.start} → {result.run.end} · {result.run.bars} bars · data: {result.run.data_source} · saved as backtest #{result.id}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-winner">Annualized</p>
-                    <p className="text-2xl font-bold text-foreground">—</p>
+                  {result.run.warnings.map((w) => (
+                    <p key={w} className="mb-2 rounded-xl bg-card-muted p-3 text-xs">{w}</p>
+                  ))}
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                    <Stat label="Total return" value={pct(m.total_return)} tone={isNum(m.total_return) ? (m.total_return >= 0 ? "pos" : "neg") : undefined} />
+                    <Stat label="Buy & hold" value={pct(m.buy_and_hold_return)} />
+                    <Stat label="vs buy & hold" value={alpha === null ? "—" : `${alpha >= 0 ? "+" : ""}${(alpha * 100).toFixed(1)} pts`} tone={alpha === null ? undefined : alpha >= 0 ? "pos" : "neg"} />
+                    <Stat label="CAGR" value={pct(m.cagr)} />
+                    <Stat label="Sharpe" value={ratio(m.sharpe_ratio)} />
+                    <Stat label="Sortino" value={ratio(m.sortino_ratio)} />
+                    <Stat label="Max drawdown" value={pct(m.max_drawdown)} tone="neg" />
+                    <Stat label="Volatility (ann.)" value={pct(m.annualized_volatility)} />
+                    <Stat label="Trades" value={String(m.total_trades ?? "—")} />
+                    <Stat label="Win rate" value={pct(m.win_rate, 0)} />
+                    <Stat label="Profit factor" value={ratio(m.profit_factor)} />
+                    <Stat label="Time in market" value={pct(m.exposure, 0)} />
                   </div>
-                </div>
+                  <p className="num mt-3 text-xs text-muted">
+                    Final equity {money(m.final_equity)} · fees {money(m.total_fees)} · slippage cost {money(m.total_slippage_cost)}
+                  </p>
+                </Card>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-winner">Sharpe Ratio</p>
-                    <p className="text-2xl font-bold text-foreground">—</p>
-                  </div>
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-winner">Sortino Ratio</p>
-                    <p className="text-2xl font-bold text-foreground">—</p>
-                  </div>
-                </div>
+                <Card variant="white">
+                  <h3 className="mb-1 font-semibold">Equity curve</h3>
+                  <p className="mb-3 text-xs text-muted">{result.run.benchmark_note}</p>
+                  <EquityChart
+                    equity={result.equity_curve.flatMap((p) => (isNum(p.equity) ? [{ time: p.t, value: p.equity }] : []))}
+                    benchmark={result.run.benchmark.map((p) => ({ time: p.t, value: p.equity }))}
+                    drawdown={result.equity_curve.flatMap((p) => (isNum(p.drawdown) ? [{ time: p.t, value: p.drawdown * 100 }] : []))}
+                  />
+                </Card>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-winner">Max Drawdown</p>
-                    <p className="text-2xl font-bold text-negative">—</p>
-                  </div>
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-winner">Volatility</p>
-                    <p className="text-2xl font-bold text-foreground">—</p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-winner">Total Trades</p>
-                    <p className="text-2xl font-bold">—</p>
-                  </div>
-                  <div>
-                    <p className="text-muted text-xs uppercase tracking-winner">Win Rate</p>
-                    <p className="text-2xl font-bold text-positive">—</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Trade History */}
-            <div className="card p-6">
-              <h2 className="text-xl font-semibold text-foreground mb-3">
-                Trade History
-              </h2>
-              
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-md">
-                  <thead>
-                    <tr>
-                      <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                        Entry Date
-                      </th>
-                      <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                        Exit Date
-                      </th>
-                      <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                        Symbol
-                      </th>
-                      <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                        Side
-                      </th>
-                      <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                        PnL
-                      </th>
-                      <th className="text-left text-xs font-medium text-muted uppercase tracking-wider">
-                        PnL %
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td colSpan={6} className="text-center py-8 text-muted">
-                        No trades recorded. Backtest may still be executing.
-                        </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* No results yet message */}
-        {!backtestResult && hasRequiredInputs && (
-          <div className="card p-8 text-center">
-            <h2 className="text-xl font-semibold text-muted mb-3">
-              Configure and Run Backtest
-            </h2>
-            <p className="text-muted mb-4">
-              Set the backtest parameters above and click "Run Backtest" to execute
-              a historical backtest through the quant engine.
-            </p>
-            <p className="text-sm text-muted">
-              <strong>Note:</strong> Backtest execution may take a moment. Results
-              include equity curve, trade history, and performance metrics.
-            </p>
+                <Card variant="white">
+                  <h3 className="mb-3 font-semibold">Trades ({result.trades.length})</h3>
+                  {result.trades.length === 0 ? (
+                    <p className="text-sm text-muted">The strategy never entered a position in this window.</p>
+                  ) : (
+                    <div className="max-h-[420px] overflow-auto">
+                      <table className="num w-full text-sm">
+                        <thead className="sticky top-0 bg-card text-left text-xs text-muted">
+                          <tr>
+                            <th className="py-2 pr-3 font-medium">Entry</th>
+                            <th className="pr-3 font-medium">Exit</th>
+                            <th className="pr-3 text-right font-medium">Entry px</th>
+                            <th className="pr-3 text-right font-medium">Exit px</th>
+                            <th className="pr-3 text-right font-medium">Qty</th>
+                            <th className="pr-3 text-right font-medium">P&amp;L</th>
+                            <th className="pr-3 text-right font-medium">Return</th>
+                            <th className="text-right font-medium">Bars</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {result.trades.map((t) => (
+                            <tr key={t.id} className="border-t border-border">
+                              <td className="py-2 pr-3">{t.entry_date}</td>
+                              <td className="pr-3">{t.open ? <span className="text-muted">open</span> : t.exit_date}</td>
+                              <td className="pr-3 text-right">{px(t.entry_price)}</td>
+                              <td className="pr-3 text-right">{px(t.exit_price)}</td>
+                              <td className="pr-3 text-right">{px(t.quantity)}</td>
+                              <td className={`pr-3 text-right ${isNum(t.pnl) && t.pnl < 0 ? "text-negative" : "text-positive"}`}>{money(t.pnl)}</td>
+                              <td className="pr-3 text-right">{pct(t.return_pct)}</td>
+                              <td className="text-right">{t.bars_held}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Card>
+              </>
+            )}
           </div>
-        )}
-        {!backtestResult && !hasRequiredInputs && (
-          <div className="card p-8 text-center">
-            <h2 className="text-xl font-semibold text-muted mb-3">
-              Select Parameters
-            </h2>
-            <p className="text-muted mb-4">
-              Please select an instrument and strategy to run a backtest.
-            </p>
-          </div>
-        )}
-      </div>
-    </main>
+        </div>
+      )}
+    </div>
   );
 }

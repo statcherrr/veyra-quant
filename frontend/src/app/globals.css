@@ -51,3 +51,13 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes vq-meta-a { 0%, 100% { transform: translateX(-30px); } 50% { transform: translateX(30px); } }
+@keyframes vq-meta-b { 0%, 100% { transform: translateX(30px); } 50% { transform: translateX(-30px); } }
+@keyframes vq-meta-c { 0%, 100% { transform: translateY(-14px) scale(0.8); } 50% { transform: translateY(14px) scale(1.1); } }
+.vq-meta-a { animation: vq-meta-a 1.8s ease-in-out infinite; }
+.vq-meta-b { animation: vq-meta-b 1.8s ease-in-out infinite; }
+.vq-meta-c { animation: vq-meta-c 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .vq-meta-a, .vq-meta-b, .vq-meta-c { animation: none; }
+}

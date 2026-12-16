@@ -269,6 +269,148 @@ def run_backtest_endpoint(req: BacktestRunRequest, db: Session = Depends(get_db)
     return _serialize(bt, strat.name, inst.symbol)
 
 
+@router.get("/strategy-params", response_model=dict)
+def strategy_params(db: Session = Depends(get_db)):
+    """Engine-defined parameters and defaults for every strategy the engine can run."""
+    rows = db.execute(select(Strategy)).scalars().all()
+    out = []
+    for st in rows:
+        if st.name in SIGNAL_FUNCS:
+            out.append({
+                "id": st.id,
+                "name": st.name,
+                "description": st.description,
+                "params": default_params(st.name),
+            })
+    return {"items": out}
+
+
+@router.get("/{backtest_id}/risk", response_model=dict)
+def backtest_risk(backtest_id: int, db: Session = Depends(get_db)):
+    """Risk analytics computed from a saved backtest's real equity curve."""
+    import math
+
+    import numpy as np
+
+    from quant_engine.backtesting.vector_engine import compute_metrics
+
+    def nf(x):
+        x = float(x)
+        return x if math.isfinite(x) else None
+
+    bt = db.get(Backtest, backtest_id)
+    if not bt:
+        raise HTTPException(status_code=404, detail="Backtest not found")
+    curve = bt.equity_curve or []
+    if bt.status != "completed" or len(curve) < 30:
+        raise HTTPException(
+            status_code=422,
+            detail="This backtest has no completed equity curve (at least 30 bars are needed)",
+        )
+
+    ppy = PERIODS_PER_YEAR.get(bt.frequency, 252)
+    stored = bt.metrics or {}
+    rf = float(((stored.get("run") or {}).get("settings") or {}).get("risk_free_rate", 0.0))
+
+    equity = np.array([float(pt["equity"]) for pt in curve])
+    dates = [pt["t"] for pt in curve]
+    initial = float(bt.initial_capital)
+    base, dd = compute_metrics(equity, initial, ppy, rf)
+
+    prev = np.concatenate(([initial], equity[:-1]))
+    r = equity / prev - 1.0
+    n = len(r)
+
+    def tail(level):
+        q = float(np.quantile(r, 1.0 - level))
+        t = r[r <= q]
+        return nf(-q), nf(-float(t.mean())), int(t.size)
+
+    var95, cvar95, k95 = tail(0.95)
+    var99, cvar99, k99 = tail(0.99)
+
+    win = max(5, min(30, n // 4))
+    rv = pd.Series(r).rolling(win).std(ddof=1).to_numpy() * math.sqrt(ppy)
+    rolling = [{"t": dates[i], "value": nf(rv[i] * 100)} for i in range(n) if math.isfinite(rv[i])]
+
+    longest = streak = 0
+    for v in dd:
+        streak = streak + 1 if v < -1e-12 else 0
+        longest = max(longest, streak)
+
+    nonzero = r[np.abs(r) > 1e-12]
+    flat_excluded = nonzero.size >= 10
+    sample = nonzero if flat_excluded else r
+    counts, edges = np.histogram(sample, bins=25)
+    hist = [
+        {"lo": nf(edges[i]), "hi": nf(edges[i + 1]), "count": int(counts[i])}
+        for i in range(len(counts))
+    ]
+
+    zero_share = float((np.abs(r) <= 1e-12).mean())
+    series = pd.Series(r)
+    metrics = {
+        **base,
+        "var_95": var95,
+        "cvar_95": cvar95,
+        "var_99": var99,
+        "cvar_99": cvar99,
+        "worst_bar": nf(r.min()),
+        "best_bar": nf(r.max()),
+        "skew": nf(series.skew()),
+        "excess_kurtosis": nf(series.kurt()),
+        "longest_drawdown_bars": longest,
+        "current_drawdown": nf(dd[-1]),
+        "exposure": stored.get("exposure"),
+        "zero_return_share": nf(zero_share),
+        "observations": n,
+    }
+
+    warnings = []
+    if k99 < 10:
+        warnings.append(f"99% VaR/CVaR rest on only {k99} tail bars; treat them as rough estimates.")
+    elif k95 < 10:
+        warnings.append(f"95% VaR/CVaR rest on only {k95} tail bars; treat them as rough estimates.")
+    if zero_share > 0.3:
+        warnings.append(
+            f"{zero_share:.0%} of bars had zero return (strategy was flat). "
+            "That lowers VaR and volatility versus holding the instrument itself."
+        )
+    if n < 120:
+        warnings.append(f"Only {n} bars; risk estimates are unstable below about 120 bars.")
+
+    assumptions = [
+        "Returns are simple per-bar returns of the backtest equity curve, flat bars included.",
+        "VaR and CVaR use historical simulation at a one-bar horizon, shown as a positive loss fraction of equity.",
+        f"Sharpe, Sortino and volatility are annualised with {ppy} bars per year; risk-free rate {rf:.2%}.",
+        "Sortino uses root-mean-square of below-target returns. Volatility uses the sample standard deviation.",
+        "Max drawdown is peak-to-trough on the equity curve, starting from initial capital.",
+        f"Rolling volatility uses a {win}-bar window.",
+    ]
+    if flat_excluded:
+        assumptions.append("The distribution chart leaves out exact-zero (flat) bars so the tails stay visible.")
+
+    strat = db.get(Strategy, bt.strategy_id)
+    inst = db.get(Instrument, bt.instrument_id)
+    return {
+        "id": bt.id,
+        "name": bt.name,
+        "strategy": {"id": bt.strategy_id, "name": strat.name if strat else None},
+        "instrument": {"id": bt.instrument_id, "symbol": inst.symbol if inst else None},
+        "interval": bt.frequency,
+        "start": dates[0],
+        "end": dates[-1],
+        "bars": n,
+        "metrics": metrics,
+        "drawdown": [{"t": dates[i], "value": nf(dd[i] * 100)} for i in range(n)],
+        "rolling_vol": rolling,
+        "rolling_window": win,
+        "histogram": hist,
+        "assumptions": assumptions,
+        "warnings": warnings,
+    }
+
+
 @router.get("/{backtest_id}", response_model=dict)
 def get_backtest(backtest_id: int, db: Session = Depends(get_db)):
     """Fetch one saved backtest with its full equity curve and trades."""
