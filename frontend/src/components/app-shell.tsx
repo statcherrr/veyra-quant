@@ -19,6 +19,7 @@ const MORE = [
   { href: "/regime-explorer", label: "Regime Explorer" },
   { href: "/research-lab", label: "Research Lab" },
   { href: "/experiments", label: "Experiments" },
+  { href: "/compare", label: "Compare" },
 ];
 
 function isActive(pathname: string, href: string) {
