@@ -164,6 +164,9 @@ function MarketsContent() {
   const [list, setList] = useState<Load<Instrument[]>>({ status: "loading" });
   const [history, setHistory] = useState<Load<History>>({ status: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
+  const [addSymbol, setAddSymbol] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
   const [assetClass, setAssetClass] = useState("all");
@@ -238,6 +241,34 @@ function MarketsContent() {
   const select = (s: string) =>
     router.replace(`${pathname}?symbol=${encodeURIComponent(s)}`, { scroll: false });
 
+  async function addInstrument() {
+    const symbol = addSymbol.trim().toUpperCase();
+    if (!symbol) return;
+    setAdding(true);
+    setAddError(null);
+    try {
+      const r = await fetch("/v1/markets/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ symbol }),
+      });
+      const body: unknown = await r.json().catch(() => null);
+      if (!r.ok) {
+        const detail = (body as { detail?: unknown } | null)?.detail;
+        throw new Error(typeof detail === "string" ? detail : `Request failed (${r.status})`);
+      }
+      setAddSymbol("");
+      setQuery("");
+      setAssetClass("all");
+      setReloadKey((k) => k + 1);
+      select(symbol);
+    } catch (e) {
+      setAddError((e as Error).message);
+    } finally {
+      setAdding(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -263,6 +294,30 @@ function MarketsContent() {
               </Chip>
             ))}
           </div>
+
+          <form
+            className="mb-3 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addInstrument();
+            }}
+          >
+            <input
+              value={addSymbol}
+              onChange={(e) => setAddSymbol(e.target.value)}
+              placeholder="Add ticker, e.g. NVDA"
+              maxLength={15}
+              className="num min-w-0 flex-1 rounded-full border border-border bg-card px-3 py-2 text-sm uppercase outline-none placeholder:normal-case placeholder:text-muted focus:border-accent"
+            />
+            <button
+              type="submit"
+              disabled={adding || !addSymbol.trim()}
+              className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-ink-foreground disabled:opacity-50"
+            >
+              {adding ? "Checking…" : "Add"}
+            </button>
+          </form>
+          {addError && <p className="mb-3 rounded-xl bg-negative/10 p-2 text-xs text-negative">{addError}</p>}
 
           {list.status === "loading" && <div className="h-40 animate-pulse rounded-2xl bg-card-muted" />}
           {list.status === "error" && (

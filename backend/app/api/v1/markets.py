@@ -50,6 +50,101 @@ def get_bars(db, inst, interval, range_str):
     return _service_get_bars(db, inst, interval, range_str)
 
 
+import re as _re
+
+from pydantic import BaseModel as _AddBase
+
+
+class AddInstrumentRequest(_AddBase):
+    symbol: str
+
+
+QUOTE_CLASS = {
+    "EQUITY": "equity",
+    "ETF": "etf",
+    "CURRENCY": "forex",
+    "CRYPTOCURRENCY": "crypto",
+    "FUTURE": "commodity",
+    "INDEX": "index",
+    "MUTUALFUND": "fund",
+}
+
+
+@router.post("/", response_model=dict, status_code=201)
+def add_instrument(req: AddInstrumentRequest, db: Session = Depends(get_db)):
+    """Add an instrument after confirming Yahoo Finance has real price data for it."""
+    import yfinance as yf
+
+    symbol = req.symbol.strip().upper()
+    if not _re.fullmatch(r"[A-Z0-9.\-=^]{1,15}", symbol):
+        raise HTTPException(status_code=422, detail="Ticker may use letters, digits and . - = ^ only (max 15)")
+    if db.execute(select(Instrument).where(Instrument.symbol == symbol)).scalar_one_or_none():
+        raise HTTPException(status_code=409, detail=f"{symbol} is already in the database")
+
+    try:
+        ticker = yf.Ticker(symbol)
+        hist = ticker.history(period="1mo", interval="1d", auto_adjust=True)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Data provider error for {symbol}: {exc}") from exc
+    if hist is None or hist.empty or "Close" not in hist.columns:
+        raise HTTPException(status_code=404, detail=f"No price data found for {symbol}. Check the ticker.")
+
+    try:
+        info = ticker.info or {}
+    except Exception:
+        info = {}
+    quote_type = str(info.get("quoteType") or "").upper()
+    asset_class = QUOTE_CLASS.get(quote_type)
+    if asset_class is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Could not determine the instrument type for {symbol} (provider said '{quote_type or 'nothing'}'). "
+                f"Try again, or use a type the app supports: {', '.join(sorted(set(QUOTE_CLASS.values())))}."
+            ),
+        )
+
+    values = {
+        "symbol": symbol,
+        "name": info.get("longName") or info.get("shortName") or symbol,
+        "asset_class": asset_class,
+        "exchange": info.get("fullExchangeName") or info.get("exchange") or "UNKNOWN",
+    }
+    if info.get("currency"):
+        values["currency"] = info["currency"]
+
+    cols = {c.name: c for c in Instrument.__table__.columns}
+    values = {k: v for k, v in values.items() if k in cols}
+    missing = [
+        c.name
+        for c in cols.values()
+        if not c.nullable
+        and not c.primary_key
+        and c.default is None
+        and c.server_default is None
+        and c.name not in values
+    ]
+    if missing:
+        raise HTTPException(status_code=500, detail=f"Instrument table also needs values for: {missing}")
+
+    inst = Instrument(**values)
+    try:
+        db.add(inst)
+        db.commit()
+        db.refresh(inst)
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Could not save {symbol}: {exc}") from exc
+
+    return {
+        "id": inst.id,
+        "symbol": inst.symbol,
+        "name": values["name"],
+        "asset_class": asset_class,
+        "exchange": values["exchange"],
+    }
+
+
 @router.get("/{symbol}/history", response_model=dict)
 def get_instrument_history(
     symbol: str,
