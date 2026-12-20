@@ -145,6 +145,51 @@ def add_instrument(req: AddInstrumentRequest, db: Session = Depends(get_db)):
     }
 
 
+@router.get("/{symbol}/regimes", response_model=dict)
+def get_regimes(
+    symbol: str,
+    interval: str = Query("1d", description="1d or 1wk"),
+    range: str = Query("5y", description="5y or max (regimes need long history)"),
+    db: Session = Depends(get_db),
+):
+    """Causal ensemble regime classification (trend + volatility + walk-forward K-Means)."""
+    import sys
+    from pathlib import Path
+
+    root = str(Path(__file__).resolve().parents[4])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+    import pandas as pd
+    from app.services.price_history import get_bars
+    from quant_engine.regimes.ensemble import analyze
+
+    if interval not in ("1d", "1wk"):
+        raise HTTPException(status_code=422, detail="Regimes support interval 1d or 1wk")
+    inst = db.execute(select(Instrument).where(Instrument.symbol == symbol)).scalar_one_or_none()
+    if not inst:
+        raise HTTPException(status_code=404, detail=f"Instrument {symbol} not found")
+
+    bars, meta = get_bars(db, inst, interval, range)
+    df = pd.DataFrame(bars).rename(columns={"t": "date"})
+    df["date"] = pd.to_datetime(df["date"], utc=True).dt.tz_localize(None)
+    df = df[["date", "close"]].dropna().sort_values("date").drop_duplicates("date").reset_index(drop=True)
+
+    try:
+        result = analyze(df, interval)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    result.update({
+        "symbol": inst.symbol,
+        "interval": interval,
+        "range": range,
+        "data_source": meta["source"],
+        "data_fetched_at": meta["fetched_at"],
+    })
+    return result
+
+
 @router.get("/{symbol}/history", response_model=dict)
 def get_instrument_history(
     symbol: str,

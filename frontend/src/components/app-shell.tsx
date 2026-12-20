@@ -122,7 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </button>
         <button className={dockBtn} title="Notifications" aria-label="Notifications">
           <Bell className="size-5" />
-          <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-negative" />
+          
         </button>
         <span className="mx-1 h-6 w-px bg-white/15 md:mx-0 md:my-1 md:h-px md:w-6" />
         <button
