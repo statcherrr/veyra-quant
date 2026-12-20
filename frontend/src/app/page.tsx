@@ -93,7 +93,7 @@ export default function OverviewPage() {
   const markets = useSource("/v1/markets/");
   const strategies = useSource("/v1/strategies/");
   const backtests = useSource("/v1/backtesting/");
-  const experiments = useSource("/v1/experiments/");
+  const experiments = useSource("/v1/backtesting/experiments");
 
   const reloadAll = () => {
     markets.reload();

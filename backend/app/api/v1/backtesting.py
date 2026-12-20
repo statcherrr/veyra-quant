@@ -269,6 +269,169 @@ def run_backtest_endpoint(req: BacktestRunRequest, db: Session = Depends(get_db)
     return _serialize(bt, strat.name, inst.symbol)
 
 
+from app.core.database import engine as _exp_engine
+from app.models.experiment_batch import ExperimentBatch
+
+ExperimentBatch.__table__.create(bind=_exp_engine, checkfirst=True)
+
+DETAIL_KEYS = (
+    "total_return", "buy_and_hold_return", "cagr", "sharpe_ratio", "sortino_ratio",
+    "calmar_ratio", "max_drawdown", "annualized_volatility", "total_trades",
+    "win_rate", "profit_factor", "exposure", "total_fees",
+)
+
+
+class VariantIn(BaseModel):
+    strategy_id: int
+    params: dict[str, Union[int, float]] = Field(default_factory=dict)
+    label: Optional[str] = Field(None, max_length=120)
+
+
+class ExperimentRunRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    instrument_id: int
+    interval: Literal["1d", "1wk", "1mo"] = "1d"
+    start_date: date
+    end_date: date
+    initial_capital: float = Field(100_000.0, gt=0)
+    commission_pct: float = Field(0.0, ge=0, lt=0.1)
+    slippage_pct: float = Field(0.0, ge=0, lt=0.1)
+    position_size: float = Field(1.0, gt=0, le=1)
+    risk_free_rate: float = Field(0.0, ge=0, lt=1)
+    variants: list[VariantIn] = Field(..., min_length=2, max_length=20)
+
+
+@router.get("/experiments", response_model=dict)
+def list_experiments(db: Session = Depends(get_db)):
+    """Saved experiments, newest first."""
+    rows = db.execute(
+        select(ExperimentBatch).order_by(ExperimentBatch.id.desc()).limit(200)
+    ).scalars().all()
+    symbols = {i.id: i.symbol for i in db.execute(select(Instrument)).scalars()}
+    items = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "instrument": {"id": r.instrument_id, "symbol": symbols.get(r.instrument_id)},
+            "interval": r.interval,
+            "start_date": r.start_date,
+            "end_date": r.end_date,
+            "variant_count": len(r.variants or []),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/experiments", response_model=dict)
+def run_experiment(req: ExperimentRunRequest, db: Session = Depends(get_db)):
+    """Run every variant through the real backtest engine and save the batch."""
+    if not db.get(Instrument, req.instrument_id):
+        raise HTTPException(status_code=404, detail="Instrument not found")
+
+    variants = []
+    first_error = None
+    for v in req.variants:
+        strat = db.get(Strategy, v.strategy_id)
+        entry = {
+            "label": v.label or (strat.name if strat else f"Strategy {v.strategy_id}"),
+            "strategy_id": v.strategy_id,
+            "params": v.params,
+            "backtest_id": None,
+            "error": None,
+        }
+        try:
+            res = run_backtest_endpoint(
+                BacktestRunRequest(
+                    strategy_id=v.strategy_id,
+                    instrument_id=req.instrument_id,
+                    interval=req.interval,
+                    start_date=req.start_date,
+                    end_date=req.end_date,
+                    params=v.params,
+                    initial_capital=req.initial_capital,
+                    commission_pct=req.commission_pct,
+                    slippage_pct=req.slippage_pct,
+                    position_size=req.position_size,
+                    risk_free_rate=req.risk_free_rate,
+                ),
+                db,
+            )
+            entry["backtest_id"] = res["id"]
+        except HTTPException as exc:
+            entry["error"] = str(exc.detail)
+            first_error = first_error or entry["error"]
+        variants.append(entry)
+
+    if not any(e["backtest_id"] for e in variants):
+        raise HTTPException(status_code=422, detail=first_error or "No variant could be run")
+
+    batch = ExperimentBatch(
+        name=req.name.strip(),
+        instrument_id=req.instrument_id,
+        interval=req.interval,
+        start_date=req.start_date.isoformat(),
+        end_date=req.end_date.isoformat(),
+        settings={
+            "initial_capital": req.initial_capital,
+            "commission_pct": req.commission_pct,
+            "slippage_pct": req.slippage_pct,
+            "position_size": req.position_size,
+            "risk_free_rate": req.risk_free_rate,
+        },
+        variants=variants,
+    )
+    db.add(batch)
+    db.commit()
+    db.refresh(batch)
+    return get_experiment(batch.id, db)
+
+
+@router.get("/experiments/{experiment_id}", response_model=dict)
+def get_experiment(experiment_id: int, db: Session = Depends(get_db)):
+    """One experiment with each variant's metrics and growth-of-100 curve."""
+    ex = db.get(ExperimentBatch, experiment_id)
+    if not ex:
+        raise HTTPException(status_code=404, detail="Experiment not found")
+    inst = db.get(Instrument, ex.instrument_id)
+
+    out = []
+    benchmark = None
+    for v in ex.variants or []:
+        item = dict(v)
+        item["metrics"] = None
+        item["curve"] = []
+        bid = v.get("backtest_id")
+        bt = db.get(Backtest, bid) if bid else None
+        if bt and bt.status == "completed":
+            stored = dict(bt.metrics or {})
+            run = stored.pop("run", {})
+            item["metrics"] = {k: stored.get(k) for k in DETAIL_KEYS}
+            pts = [pt for pt in (bt.equity_curve or []) if pt.get("equity") is not None]
+            if pts:
+                base = pts[0]["equity"]
+                item["curve"] = [{"t": pt["t"], "v": round(pt["equity"] / base * 100, 3)} for pt in pts]
+            bench = run.get("benchmark") or []
+            if benchmark is None and bench:
+                b0 = bench[0]["equity"]
+                benchmark = [{"t": pt["t"], "v": round(pt["equity"] / b0 * 100, 3)} for pt in bench]
+        out.append(item)
+
+    return {
+        "id": ex.id,
+        "name": ex.name,
+        "instrument": {"id": ex.instrument_id, "symbol": inst.symbol if inst else None},
+        "interval": ex.interval,
+        "start_date": ex.start_date,
+        "end_date": ex.end_date,
+        "settings": ex.settings or {},
+        "created_at": ex.created_at.isoformat() if ex.created_at else None,
+        "variants": out,
+        "benchmark": benchmark or [],
+    }
+
+
 @router.get("/strategy-params", response_model=dict)
 def strategy_params(db: Session = Depends(get_db)):
     """Engine-defined parameters and defaults for every strategy the engine can run."""
