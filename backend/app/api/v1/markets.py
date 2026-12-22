@@ -190,6 +190,164 @@ def get_regimes(
     return result
 
 
+@router.get("/research", response_model=dict)
+def research(
+    symbols: str = Query(..., description="2 to 6 comma-separated symbols"),
+    interval: str = Query("1d", description="1d or 1wk"),
+    range: str = Query("5y", description="6mo, 1y, 5y or max"),
+    db: Session = Depends(get_db),
+):
+    """Compare 2-6 instruments on identical dates: growth, statistics and correlations."""
+    import math
+
+    import numpy as np
+    import pandas as pd
+
+    from app.services.price_history import get_bars
+
+    if interval not in ("1d", "1wk"):
+        raise HTTPException(status_code=422, detail="Research supports interval 1d or 1wk")
+    if range not in ("6mo", "1y", "5y", "max"):
+        raise HTTPException(status_code=422, detail="range must be 6mo, 1y, 5y or max")
+
+    syms: list[str] = []
+    for part in symbols.split(","):
+        sym = part.strip().upper()
+        if sym and sym not in syms:
+            syms.append(sym)
+    if not 2 <= len(syms) <= 6:
+        raise HTTPException(status_code=422, detail="Pick between 2 and 6 different instruments")
+    ppy = 252 if interval == "1d" else 52
+
+    def nf(x):
+        try:
+            x = float(x)
+        except (TypeError, ValueError):
+            return None
+        return x if math.isfinite(x) else None
+
+    closes = {}
+    names = {}
+    counts = {}
+    sources = set()
+    for sym in syms:
+        inst = db.execute(select(Instrument).where(Instrument.symbol == sym)).scalar_one_or_none()
+        if not inst:
+            raise HTTPException(status_code=404, detail=f"Instrument {sym} not found")
+        bars, meta = get_bars(db, inst, interval, range)
+        series = pd.Series(
+            {pd.Timestamp(b["t"][:10]): b["close"] for b in bars if b.get("close") is not None},
+            dtype=float,
+        ).sort_index()
+        closes[sym] = series
+        names[sym] = inst.name
+        counts[sym] = int(series.size)
+        sources.add(meta["source"])
+
+    df = pd.concat(closes, axis=1, join="inner").dropna()
+    n = len(df)
+    if n < 60:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Only {n} dates where every selected instrument has a price; at least 60 are needed. "
+                "Choose a longer history or instruments that trade on the same days."
+            ),
+        )
+    rets = df.pct_change().dropna()
+    m = len(rets)
+    years = max((df.index[-1] - df.index[0]).days / 365.25, 1e-9)
+
+    stats = []
+    for sym in syms:
+        c = df[sym].to_numpy(float)
+        r = rets[sym].to_numpy(float)
+        rs = pd.Series(r)
+        sd = float(np.std(r, ddof=1))
+        dd = c / np.maximum.accumulate(c) - 1.0
+        stats.append({
+            "symbol": sym,
+            "name": names[sym],
+            "last_close": nf(c[-1]),
+            "total_return": nf(c[-1] / c[0] - 1.0),
+            "cagr": nf((c[-1] / c[0]) ** (1.0 / years) - 1.0),
+            "volatility": nf(sd * math.sqrt(ppy)),
+            "sharpe": nf(float(np.mean(r)) / sd * math.sqrt(ppy)) if sd > 1e-12 else None,
+            "max_drawdown": nf(dd.min()),
+            "current_drawdown": nf(dd[-1]),
+            "var_95": nf(-np.quantile(r, 0.05)),
+            "worst_bar": nf(r.min()),
+            "best_bar": nf(r.max()),
+            "pct_up": nf((r > 0).mean()),
+            "skew": nf(rs.skew()),
+            "excess_kurtosis": nf(rs.kurt()),
+            "autocorr_1": nf(rs.autocorr(1)),
+        })
+
+    step = max(1, math.ceil(n / 1500))
+    sel = df.iloc[::step]
+    if (n - 1) % step != 0:
+        sel = pd.concat([sel, df.iloc[[-1]]])
+    sel_dates = sel.index.strftime("%Y-%m-%d").tolist()
+    growth = []
+    for sym in syms:
+        vals = (sel[sym] / float(df[sym].iloc[0]) * 100.0).tolist()
+        growth.append({
+            "symbol": sym,
+            "points": [{"t": t, "v": round(v, 3)} for t, v in zip(sel_dates, vals)],
+        })
+
+    corr = rets.corr()
+    matrix = [[nf(corr.loc[a, b]) for b in syms] for a in syms]
+
+    win = max(20, min(60, m // 4))
+    roll = rets[syms[0]].rolling(win).corr(rets[syms[1]]).dropna()
+    rstep = max(1, math.ceil(len(roll) / 1500))
+    roll = roll.iloc[::rstep]
+    rolling_points = [
+        {"t": d, "v": nf(v)}
+        for d, v in zip(roll.index.strftime("%Y-%m-%d").tolist(), roll.tolist())
+    ]
+
+    warnings = []
+    shortest = min(counts.values())
+    if n < 0.8 * shortest:
+        warnings.append(
+            f"Only dates where every instrument traded are used: {n} of the shortest series' {shortest} dates remain. "
+            "Trading calendars differ (for example crypto trades weekends, stocks do not)."
+        )
+    if m < 120:
+        warnings.append(f"Only {m} return observations; every statistic here is unstable below about 120.")
+
+    assumptions = [
+        "Only dates where all selected instruments have a price are used, so every instrument is measured over exactly the same window.",
+        f"Returns are simple per-bar returns of adjusted closes ({interval}).",
+        f"Volatility and Sharpe are annualised with {ppy} bars per year; Sharpe assumes a 0% risk-free rate. CAGR uses calendar time ({years:.1f} years).",
+        "VaR is the 5th-percentile one-bar loss from history. Max drawdown is peak-to-trough on closes.",
+        f"Correlation is Pearson on bar returns. With {m} observations, a correlation within about ±{2 / math.sqrt(m):.2f} of zero cannot be told apart from zero.",
+        f"Correlations change over time and tend to rise in sell-offs. The rolling chart uses a {win}-bar window.",
+        "These are descriptive statistics of the past. They are not forecasts.",
+    ]
+
+    return {
+        "symbols": syms,
+        "interval": interval,
+        "range": range,
+        "start": df.index[0].strftime("%Y-%m-%d"),
+        "end": df.index[-1].strftime("%Y-%m-%d"),
+        "bars": n,
+        "returns": m,
+        "years": nf(years),
+        "data_source": ", ".join(sorted(sources)),
+        "stats": stats,
+        "growth": growth,
+        "correlation": {"symbols": syms, "matrix": matrix},
+        "rolling": {"pair": [syms[0], syms[1]], "window": win, "points": rolling_points},
+        "warnings": warnings,
+        "assumptions": assumptions,
+    }
+
+
 @router.get("/{symbol}/history", response_model=dict)
 def get_instrument_history(
     symbol: str,

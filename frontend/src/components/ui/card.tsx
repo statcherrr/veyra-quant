@@ -1,10 +1,9 @@
-import { cn } from "@/lib/utils";
-
 type Variant = "white" | "muted" | "dark";
+
 const styles: Record<Variant, string> = {
-  white: "bg-card text-foreground border border-border",
-  muted: "bg-card-muted text-foreground",
-  dark: "bg-ink text-ink-foreground",
+  white: "glass text-foreground",
+  muted: "glass-muted text-foreground",
+  dark: "glass-ink text-ink-foreground",
 };
 
 export function Card({
@@ -14,7 +13,7 @@ export function Card({
 }: React.HTMLAttributes<HTMLDivElement> & { variant?: Variant }) {
   return (
     <div
-      className={cn("rounded-3xl p-6 shadow-soft", styles[variant], className)}
+      className={["rounded-3xl p-6", styles[variant], className].filter(Boolean).join(" ")}
       {...props}
     />
   );
