@@ -74,7 +74,17 @@ export default function StrategyBuilderPage() {
         </Card>
       )}
 
-      {state === "ok" && (
+      {state === "ok" && items.length === 0 && (
+        <Card variant="white" className="space-y-2 p-6">
+          <h2 className="font-semibold">No strategies are available yet</h2>
+          <p className="text-sm text-muted">
+            The strategy catalogue is empty. Refresh after the backend has initialized its built-in strategies.
+            If this continues, check the strategy-params API response.
+          </p>
+        </Card>
+      )}
+
+      {state === "ok" && items.length > 0 && (
         <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
           <Card variant="white" className="space-y-1 p-3">
             {items.map((s) => (
