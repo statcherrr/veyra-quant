@@ -32,5 +32,4 @@ class Instrument(Base):
 
     __table_args__ = (
         Index("ix_instruments_asset_class", "asset_class"),
-        Index("ix_instruments_symbol", "symbol", unique=True),
     )
