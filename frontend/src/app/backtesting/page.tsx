@@ -57,13 +57,6 @@ const money = (n: unknown) =>
 const ratio = (n: unknown) => (isNum(n) ? n.toFixed(2) : "—");
 const px = (n: unknown) => (isNum(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "—");
 
-const today = () => new Date().toISOString().slice(0, 10);
-const yearsAgo = (y: number) => {
-  const d = new Date();
-  d.setFullYear(d.getFullYear() - y);
-  return d.toISOString().slice(0, 10);
-};
-
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init });
   const body: unknown = await r.json().catch(() => null);
@@ -106,8 +99,9 @@ export default function BacktestingPage() {
   const [strategyId, setStrategyId] = useState<number | null>(null);
   const [instrumentId, setInstrumentId] = useState<number | null>(null);
   const [interval, setIntervalV] = useState("1d");
-  const [start, setStart] = useState(yearsAgo(2));
-  const [end, setEnd] = useState(today());
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const [todayDate, setTodayDate] = useState("");
   const [capital, setCapital] = useState("100000");
   const [commission, setCommission] = useState("0.10");
   const [slippage, setSlippage] = useState("0.05");
@@ -118,6 +112,16 @@ export default function BacktestingPage() {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+
+  useEffect(() => {
+    const now = new Date();
+    const currentDate = now.toISOString().slice(0, 10);
+    const twoYearsAgo = new Date(now);
+    twoYearsAgo.setFullYear(twoYearsAgo.getFullYear() - 2);
+    setTodayDate(currentDate);
+    setStart(twoYearsAgo.toISOString().slice(0, 10));
+    setEnd(currentDate);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -239,7 +243,7 @@ export default function BacktestingPage() {
 
             <div className="grid grid-cols-2 gap-3">
               <Field label="Start"><input type="date" className={inputCls} value={start} max={end} onChange={(e) => setStart(e.target.value)} /></Field>
-              <Field label="End"><input type="date" className={inputCls} value={end} max={today()} onChange={(e) => setEnd(e.target.value)} /></Field>
+              <Field label="End"><input type="date" className={inputCls} value={end} max={todayDate} onChange={(e) => setEnd(e.target.value)} /></Field>
             </div>
 
             <Field label="Bar interval">
