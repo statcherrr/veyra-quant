@@ -380,7 +380,7 @@ function MarketsContent() {
               <div className="mb-3 flex flex-wrap items-center gap-3">
                 <Pills value={range} options={[...RANGES]} onChange={setRange} />
                 <Pills value={interval} options={[...INTERVALS]} onChange={setInterval} />
-                <Pills
+                <Pills<"candles" | "line">
                   value={chartType}
                   options={[
                     { value: "candles", label: "Candles" },
