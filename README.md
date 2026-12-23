@@ -37,6 +37,7 @@ veyra-quant/
 ├── frontend/         # Next.js application and UI
 ├── quant_engine/     # Backtesting, indicators, strategies, risk, regimes, data
 ├── docs/             # Project screenshots and supporting material
+├── render.yaml       # Render Blueprint deployment configuration
 └── LICENSE
 ```
 
@@ -48,7 +49,7 @@ veyra-quant/
 
 ## Run locally
 
-You will need Python 3.10+ and Node.js (an active LTS release is recommended).
+You will need Python 3.12+ and Node.js (an active LTS release is recommended).
 
 ### 1. Clone the repository
 
@@ -80,7 +81,7 @@ The API is available at:
 - Health check: http://127.0.0.1:8000/health
 - Interactive API docs: http://127.0.0.1:8000/api/docs
 
-The backend defaults to a local SQLite database. Its `DATABASE_URL` setting can be overridden with an environment variable. For local development, the default is `sqlite:///../veyra_quant.db` when the backend is started from the `backend/` directory.
+The backend defaults to a local SQLite database. Its `DATABASE_URL` setting can be overridden with an environment variable. When started from `backend/`, the default `sqlite:///../veyra_quant.db` stores the database at the repository root.
 
 ### 3. Start the frontend
 
@@ -109,41 +110,45 @@ The frontend sends API requests to relative `/v1` paths. Next.js rewrites those 
 
 ## Deployment
 
-The application has two independently deployable parts. A straightforward hosted setup is **Vercel for the Next.js frontend** and **Render for the FastAPI backend**.
+Veyra Quant has two independently deployed services:
+
+- **Frontend:** Vercel (Next.js)
+- **Backend:** Render (FastAPI)
 
 ### Backend — Render
 
-Create a Python web service connected to this repository with:
+The repository includes a `render.yaml` Blueprint. To deploy it:
 
-| Setting | Value |
-|---|---|
-| Root directory | `backend` |
-| Build command | `pip install -r requirements.txt` |
-| Start command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
+1. Open the [Render Blueprint dashboard](https://dashboard.render.com/blueprints).
+2. Choose **New Blueprint Instance** and connect the `statcherrr/veyra-quant` GitHub repository.
+3. Render should detect `render.yaml` and show the `veyra-quant-api` web service. Review the configuration and deploy.
+4. When the first deploy finishes, open the service URL and verify `/health` returns `{"status":"healthy"}`. The interactive API docs are at `/api/docs`.
 
-Set `DATABASE_URL` to a persistent SQLite file path if using SQLite, for example:
+The Blueprint configures Python 3.12.8, installs `backend/requirements.txt`, starts Uvicorn on Render's assigned port, and uses SQLite.
+
+**Database note:** the Blueprint uses Render's free web-service plan, which does not provide a persistent disk. SQLite data can be lost when the instance restarts, sleeps, or is redeployed. This is acceptable for an initial public demo where market data can be fetched again, but it is not durable storage. For persistent use, move to a paid Render instance with a persistent disk mounted at `/var/data` and set:
 
 ```text
-sqlite:////var/data/veyra_quant.db
+DATABASE_URL=sqlite:////var/data/veyra_quant.db
 ```
 
-Mount a persistent Render disk at `/var/data`. Without persistent storage, a SQLite database stored on an ephemeral service filesystem can be lost when the service is replaced or restarted. Keep this as a single backend instance when using SQLite.
-
-After deployment, verify the backend's `/health` endpoint and `/api/docs`.
+Keep SQLite to one backend instance. For concurrent or larger-scale use, migrate to managed PostgreSQL and configure the SQLAlchemy driver.
 
 ### Frontend — Vercel
 
-1. Import the GitHub repository into Vercel.
-2. Set the project root directory to `frontend`.
-3. Set the environment variable `NEXT_PUBLIC_BACKEND_URL` to the deployed backend's origin (for example, `https://your-service.onrender.com`), with no trailing slash.
-4. Deploy and test the Markets and Backtesting pages to confirm the frontend rewrite can reach the backend.
+A Vercel project is linked to this repository with `frontend/` as its root directory.
 
-The backend currently configures permissive CORS. The frontend's Next.js rewrite is intended to proxy API requests server-side; keep the backend URL configured correctly and review CORS policy before exposing a broader production API.
+1. Open the `veyra-quant` project in Vercel.
+2. Add `NEXT_PUBLIC_BACKEND_URL` to the Production, Preview, and Development environments. Its value should be the Render service origin, for example `https://veyra-quant-api.onrender.com`, with no trailing slash.
+3. Redeploy the frontend so the Next.js rewrite picks up the backend URL.
+4. Test the Markets and Backtesting pages, and inspect the browser network panel if API requests fail.
+
+The frontend sends requests to relative `/v1` paths, and Next.js rewrites those requests to the configured backend origin. The backend currently allows permissive CORS; review and tighten that policy before broader production use.
 
 ### Production considerations
 
-- SQLite on a persistent disk is suitable for a small, single-instance demo. For concurrent or larger-scale use, migrate to a managed PostgreSQL database and configure the appropriate SQLAlchemy driver.
-- The app retrieves market data through yfinance. Provider availability, rate limits, symbol coverage, and historical data revisions can affect requests.
+- Free Render services can spin down when idle and have ephemeral filesystems; the first request after idle may be slow.
+- yfinance depends on an external data provider. Availability, rate limits, symbol coverage, and historical data revisions can affect requests.
 - Add monitoring, backups, and appropriate request/security controls before treating a public deployment as production infrastructure.
 - Do not commit credentials, local environment files, or database files.
 
