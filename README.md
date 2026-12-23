@@ -1,0 +1,156 @@
+# Veyra Quant
+
+**Test the idea before it tests your account.**
+
+Veyra Quant is a quantitative research and backtesting workspace for exploring rule-based trading strategies against historical market data. It brings market analysis, strategy evaluation, portfolio-style comparisons, risk analytics, and market-regime exploration into one application.
+
+> **Research and simulation only.** Veyra Quant does not connect to a brokerage or place live orders. Historical backtests are not predictions or guarantees of future performance.
+
+## What it does
+
+- **Markets** — Explore historical prices, chart instruments, and apply technical indicators.
+- **Research Lab** — Compare 2–6 instruments over aligned date ranges, including returns, volatility, drawdown, and correlations.
+- **Strategy Builder** — Inspect strategy rules and their configurable parameters.
+- **Backtesting** — Run historical simulations with configurable capital, commission, slippage, and position sizing. Review equity curves, trades, and performance metrics.
+- **Risk Analytics** — Examine drawdowns, rolling volatility, return distributions, and historical VaR/CVaR.
+- **Regime Explorer** — Explore detected market states and regime transitions.
+- **Experiments** — Compare strategy variants and sweep parameters over a common instrument and date window.
+- **Compare** — Put two saved backtests side by side.
+
+### Research integrity
+
+The backtesting workflow is designed to make several assumptions visible:
+
+- Signals are filled at the next bar's open rather than at the price that generated the signal.
+- Commission and slippage are applied to entries and exits.
+- Strategy results are shown alongside a buy-and-hold benchmark over the same test window.
+- Missing or undefined metrics are not silently replaced with zero.
+- The platform is long/flat: strategies can hold a position or cash, but do not short.
+
+These safeguards reduce common sources of misleading backtest results, but they do not eliminate all forms of bias or guarantee that a strategy will work out of sample.
+
+## Architecture
+
+```text
+veyra-quant/
+├── backend/          # FastAPI application, API routes, SQLAlchemy models
+├── frontend/         # Next.js application and UI
+├── quant_engine/     # Backtesting, indicators, strategies, risk, regimes, data
+├── docs/             # Project screenshots and supporting material
+└── LICENSE
+```
+
+- **Frontend:** Next.js, React, TypeScript, Tailwind CSS, Recharts, Lightweight Charts
+- **Backend:** FastAPI, Pydantic, SQLAlchemy
+- **Quantitative computing:** NumPy, Pandas, SciPy, scikit-learn
+- **Market data:** yfinance (Yahoo Finance)
+- **Persistence:** SQLite by default through SQLAlchemy
+
+## Run locally
+
+You will need Python 3.10+ and Node.js (an active LTS release is recommended).
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/statcherrr/veyra-quant.git
+cd veyra-quant
+```
+
+### 2. Start the backend
+
+```bash
+cd backend
+python -m venv .venv
+
+# macOS / Linux
+source .venv/bin/activate
+
+# Windows PowerShell
+# .venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+The API is available at:
+
+- API root: http://127.0.0.1:8000/
+- Health check: http://127.0.0.1:8000/health
+- Interactive API docs: http://127.0.0.1:8000/api/docs
+
+The backend defaults to a local SQLite database. Its `DATABASE_URL` setting can be overridden with an environment variable. For local development, the default is `sqlite:///../veyra_quant.db` when the backend is started from the `backend/` directory.
+
+### 3. Start the frontend
+
+In a second terminal, from the repository root:
+
+```bash
+cd frontend
+npm install
+```
+
+Create `frontend/.env.local` and point the Next.js rewrite at the backend:
+
+```dotenv
+NEXT_PUBLIC_BACKEND_URL=http://127.0.0.1:8000
+```
+
+Then start the development server:
+
+```bash
+npm run dev
+```
+
+Open http://localhost:3000.
+
+The frontend sends API requests to relative `/v1` paths. Next.js rewrites those requests to `NEXT_PUBLIC_BACKEND_URL`.
+
+## Deployment
+
+The application has two independently deployable parts. A straightforward hosted setup is **Vercel for the Next.js frontend** and **Render for the FastAPI backend**.
+
+### Backend — Render
+
+Create a Python web service connected to this repository with:
+
+| Setting | Value |
+|---|---|
+| Root directory | `backend` |
+| Build command | `pip install -r requirements.txt` |
+| Start command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
+
+Set `DATABASE_URL` to a persistent SQLite file path if using SQLite, for example:
+
+```text
+sqlite:////var/data/veyra_quant.db
+```
+
+Mount a persistent Render disk at `/var/data`. Without persistent storage, a SQLite database stored on an ephemeral service filesystem can be lost when the service is replaced or restarted. Keep this as a single backend instance when using SQLite.
+
+After deployment, verify the backend's `/health` endpoint and `/api/docs`.
+
+### Frontend — Vercel
+
+1. Import the GitHub repository into Vercel.
+2. Set the project root directory to `frontend`.
+3. Set the environment variable `NEXT_PUBLIC_BACKEND_URL` to the deployed backend's origin (for example, `https://your-service.onrender.com`), with no trailing slash.
+4. Deploy and test the Markets and Backtesting pages to confirm the frontend rewrite can reach the backend.
+
+The backend currently configures permissive CORS. The frontend's Next.js rewrite is intended to proxy API requests server-side; keep the backend URL configured correctly and review CORS policy before exposing a broader production API.
+
+### Production considerations
+
+- SQLite on a persistent disk is suitable for a small, single-instance demo. For concurrent or larger-scale use, migrate to a managed PostgreSQL database and configure the appropriate SQLAlchemy driver.
+- The app retrieves market data through yfinance. Provider availability, rate limits, symbol coverage, and historical data revisions can affect requests.
+- Add monitoring, backups, and appropriate request/security controls before treating a public deployment as production infrastructure.
+- Do not commit credentials, local environment files, or database files.
+
+## Disclaimer
+
+Veyra Quant is an educational quantitative research and simulation project. Backtests are sensitive to data quality, model assumptions, transaction-cost estimates, and parameter selection. Past performance does not predict future results. Nothing in the application is investment advice.
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
