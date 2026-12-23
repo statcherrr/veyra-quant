@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
+
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
@@ -8,10 +10,14 @@ const nextConfig: NextConfig = {
     //!! ignoreBuildErrors: true,
   },
   async rewrites() {
+    if (!backendUrl) {
+      return [];
+    }
+
     return [
       {
         source: "/v1/:path*",
-        destination: `${process.env.NEXT_PUBLIC_BACKEND_URL}/v1/:path*`,
+        destination: `${backendUrl}/v1/:path*`,
       },
     ];
   },
