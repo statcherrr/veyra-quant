@@ -70,6 +70,16 @@ QUOTE_CLASS = {
 }
 
 
+def resolve_asset_class(history_metadata: dict, info: dict) -> tuple[str, str]:
+    """Resolve supported asset class, preferring chart metadata over quote-summary info."""
+    quote_type = str(
+        (history_metadata or {}).get("instrumentType")
+        or (info or {}).get("quoteType")
+        or ""
+    ).upper()
+    return quote_type, QUOTE_CLASS.get(quote_type)
+
+
 @router.post("/", response_model=dict, status_code=201)
 def add_instrument(req: AddInstrumentRequest, db: Session = Depends(get_db)):
     """Add an instrument after confirming Yahoo Finance has real price data for it."""
@@ -102,12 +112,7 @@ def add_instrument(req: AddInstrumentRequest, db: Session = Depends(get_db)):
     except Exception:
         info = {}
 
-    quote_type = str(
-        history_metadata.get("instrumentType")
-        or info.get("quoteType")
-        or ""
-    ).upper()
-    asset_class = QUOTE_CLASS.get(quote_type)
+    quote_type, asset_class = resolve_asset_class(history_metadata, info)
     if asset_class is None:
         raise HTTPException(
             status_code=422,
