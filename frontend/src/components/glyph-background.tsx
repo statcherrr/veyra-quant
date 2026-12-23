@@ -40,8 +40,10 @@ export function GlyphBackground() {
 
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const ink = dark ? "255,255,255" : "20,20,20";
-    const baseAlpha = dark ? [0.022, 0.034, 0.05] : [0.03, 0.045, 0.065];
-    const maxAlpha = dark ? 0.95 : 0.8;
+    // Keep the ambient glyph field subtle so it adds texture without competing
+    // with page content. Pointer-reactive highlights remain visible on interaction.
+    const baseAlpha = dark ? [0.012, 0.018, 0.027] : [0.018, 0.027, 0.04];
+    const maxAlpha = dark ? 0.72 : 0.62;
     const font = `${FONT_PX}px ui-monospace, "DM Mono", Menlo, monospace`;
 
     let w = 0;
