@@ -8,7 +8,7 @@ import { Activity, Bell, ChevronDown, CircleHelp, Moon, Settings, Sun } from "lu
 import { GlyphBackground } from "@/components/glyph-background";
 
 const PRIMARY = [
-  { href: "/", label: "Overview" },
+  { href: "/", label: "Home" },
   { href: "/markets", label: "Markets" },
   { href: "/strategy-builder", label: "Strategy Builder" },
   { href: "/backtesting", label: "Backtesting" },
@@ -123,9 +123,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <button className={`${dockBtn} ${dockOff}`} title="Settings: coming soon" aria-label="Settings (coming soon)" disabled>
           <Settings className="size-5" />
         </button>
-        <button className={`${dockBtn} ${dockOff}`} title="Help: coming soon" aria-label="Help (coming soon)" disabled>
+        <Link href="/#guide" className={dockBtn} title="How to use Veyra Quant" aria-label="How to use Veyra Quant">
           <CircleHelp className="size-5" />
-        </button>
+        </Link>
         <button className={`${dockBtn} ${dockOff}`} title="Notifications: coming soon" aria-label="Notifications (coming soon)" disabled>
           <Bell className="size-5" />
         </button>

@@ -3,12 +3,13 @@
 import { useEffect, useRef } from "react";
 import { useTheme } from "next-themes";
 
-// Tuning knobs. Raise CELL or FRAME_MS if it feels heavy.
-const CELL = 20;
+// Tuning knobs.
+const CELL = 22;
 const FONT_PX = 14;
 const FRAME_MS = 40;
-const TRAIL_MS = 900;
+const TRAIL_MS = 1100;
 const RIPPLE_MS = 1400;
+const SPOT_IDLE_MS = 2600;
 const LEVELS = 8;
 const CHARS = Array.from("01+-×÷=<>%$#/|{}[]()*~^∑∆≈λσ0123456789");
 
@@ -28,6 +29,7 @@ function rng(seed: number) {
 export function GlyphBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { resolvedTheme } = useTheme();
+  const dark = resolvedTheme === "dark";
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -36,12 +38,10 @@ export function GlyphBackground() {
     const bctx = base.getContext("2d");
     if (!canvas || !ctx || !bctx) return;
 
-    const dark = resolvedTheme === "dark";
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const ink = dark ? "225,225,218" : "40,40,36";
-    const accent = dark ? "63,181,163" : "31,122,109";
-    const baseAlpha = dark ? [0.05, 0.08, 0.12] : [0.045, 0.07, 0.1];
-    const maxAlpha = dark ? 0.85 : 0.62;
+    const ink = dark ? "255,255,255" : "20,20,20";
+    const baseAlpha = dark ? [0.022, 0.034, 0.05] : [0.03, 0.045, 0.065];
+    const maxAlpha = dark ? 0.95 : 0.8;
     const font = `${FONT_PX}px ui-monospace, "DM Mono", Menlo, monospace`;
 
     let w = 0;
@@ -53,11 +53,13 @@ export function GlyphBackground() {
     let lit = new Float32Array(0);
     const trail: Pt[] = [];
     const ripples: Pt[] = [];
+    const cursor = { x: 0, y: 0, t: -1e9, seen: false };
 
+    // Very slow, very faint drifting light. The cursor is the only bright thing.
     const glows = [
-      { fx: 0.00035, fy: 0.0004, px: 0.0, py: 1.0, r: 260, k: 0.55 },
-      { fx: 0.0005, fy: 0.0003, px: 2.0, py: 0.4, r: 200, k: 0.45 },
-      { fx: 0.00025, fy: 0.00045, px: 4.1, py: 2.2, r: 320, k: 0.35 },
+      { fx: 0.0002, fy: 0.00024, px: 0.0, py: 1.0, r: 280, k: 0.16 },
+      { fx: 0.0003, fy: 0.00018, px: 2.0, py: 0.4, r: 220, k: 0.12 },
+      { fx: 0.00015, fy: 0.00027, px: 4.1, py: 2.2, r: 340, k: 0.09 },
     ];
 
     const setup = () => {
@@ -147,10 +149,18 @@ export function GlyphBackground() {
           g.k,
         );
       }
+
+      // Cursor spotlight: stays lit while you move, eases out after you stop.
+      let spot = 0;
+      if (cursor.seen) {
+        const s = Math.max(0, 1 - (now - cursor.t) / SPOT_IDLE_MS);
+        spot = s * s * (3 - 2 * s);
+        if (spot > 0.01) addBlob(cursor.x, cursor.y, 85, 1.5 * spot);
+      }
       while (trail.length && now - trail[0].t > TRAIL_MS) trail.shift();
       for (const p of trail) {
         const a = 1 - (now - p.t) / TRAIL_MS;
-        addBlob(p.x, p.y, 48, 0.9 * a * a);
+        addBlob(p.x, p.y, 56, 1.1 * a * a);
       }
       while (ripples.length && now - ripples[0].t > RIPPLE_MS) ripples.shift();
       for (const rp of ripples) {
@@ -160,20 +170,32 @@ export function GlyphBackground() {
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // A soft glow under the glyphs at the cursor.
+      if (spot > 0.01) {
+        const grad = ctx.createRadialGradient(cursor.x, cursor.y, 0, cursor.x, cursor.y, 190);
+        grad.addColorStop(0, `rgba(${ink},${((dark ? 0.12 : 0.07) * spot).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${ink},0)`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(cursor.x - 190, cursor.y - 190, 380, 380);
+      }
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(base, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const buckets: number[][] = Array.from({ length: LEVELS }, () => []);
       for (let i = 0; i < lit.length; i++) {
         const v = lit[i];
-        if (v < 0.06) continue;
-        const twinkle = 0.82 + 0.18 * Math.sin(now * 0.004 + i * 1.7);
+        if (v < 0.05) continue;
+        const twinkle = 0.92 + 0.08 * Math.sin(now * 0.004 + i * 1.7);
         const q = Math.min(LEVELS - 1, Math.floor(Math.min(1, v * twinkle) * LEVELS));
         buckets[q].push(i);
       }
       for (let q = 0; q < LEVELS; q++) {
         if (buckets[q].length === 0) continue;
-        ctx.fillStyle = `rgba(${accent},${(0.12 + (maxAlpha - 0.12) * ((q + 1) / LEVELS)).toFixed(2)})`;
+        ctx.fillStyle = `rgba(${ink},${(0.1 + (maxAlpha - 0.1) * ((q + 1) / LEVELS)).toFixed(2)})`;
         for (const i of buckets[q]) {
           ctx.fillText(CHARS[glyphs[i]], ((i % cols) + 0.5) * CELL, (Math.floor(i / cols) + 0.5) * CELL);
         }
@@ -198,13 +220,17 @@ export function GlyphBackground() {
     window.addEventListener("resize", onResize);
 
     const onMove = (e: PointerEvent) => {
+      cursor.x = e.clientX;
+      cursor.y = e.clientY;
+      cursor.t = performance.now();
+      cursor.seen = true;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       if (dx * dx + dy * dy < 64) return;
       lastX = e.clientX;
       lastY = e.clientY;
-      trail.push({ x: e.clientX, y: e.clientY, t: performance.now() });
-      if (trail.length > 40) trail.shift();
+      trail.push({ x: e.clientX, y: e.clientY, t: cursor.t });
+      if (trail.length > 50) trail.shift();
     };
     const onDown = (e: PointerEvent) => {
       const el = e.target as HTMLElement | null;
@@ -234,15 +260,16 @@ export function GlyphBackground() {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerdown", onDown);
     };
-  }, [resolvedTheme]);
+  }, [dark]);
 
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
       <div
         className="absolute inset-0"
         style={{
-          background:
-            "radial-gradient(60% 50% at 12% 8%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%), radial-gradient(55% 45% at 92% 88%, color-mix(in srgb, #7c5cd6 12%, transparent), transparent 70%), radial-gradient(40% 35% at 70% 20%, color-mix(in srgb, #c98a1b 8%, transparent), transparent 70%)",
+          background: dark
+            ? "radial-gradient(60% 45% at 50% 0%, rgba(255,255,255,0.05), transparent 70%)"
+            : "radial-gradient(60% 45% at 50% 0%, rgba(0,0,0,0.04), transparent 70%)",
         }}
       />
       <canvas ref={canvasRef} className="absolute inset-0" />

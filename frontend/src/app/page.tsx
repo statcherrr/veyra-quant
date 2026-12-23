@@ -1,213 +1,435 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ArrowRight, Check, ChevronDown } from "lucide-react";
 import { Card } from "@/components/ui/card";
 
-type Row = Record<string, unknown>;
-type Source<T> = { status: "loading" | "ok" | "error"; data: T; error?: string };
+type Counts = {
+  instruments: number | null;
+  strategies: number | null;
+  backtests: number | null;
+  experiments: number | null;
+};
 
-async function load(path: string): Promise<Row[]> {
-  const resp = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!resp.ok) throw new Error(`${path} returned ${resp.status}`);
-  const json = await resp.json();
-  if (Array.isArray(json)) return json as Row[];
-  if (json && Array.isArray(json.items)) return json.items as Row[];
-  return [];
+const isNum = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+async function countOf(path: string): Promise<number | null> {
+  try {
+    const r = await fetch(path, { headers: { Accept: "application/json" } });
+    if (!r.ok) return null;
+    const j: unknown = await r.json();
+    if (Array.isArray(j)) return j.length;
+    const o = j as { total?: unknown; items?: unknown };
+    if (isNum(o.total)) return o.total;
+    if (Array.isArray(o.items)) return o.items.length;
+    return null;
+  } catch {
+    return null;
+  }
 }
 
-function useSource(path: string) {
-  const [state, setState] = useState<Source<Row[]>>({ status: "loading", data: [] });
-  const run = useCallback(async () => {
-    setState({ status: "loading", data: [] });
-    try {
-      setState({ status: "ok", data: await load(path) });
-    } catch (e) {
-      setState({ status: "error", data: [], error: (e as Error).message });
-    }
-  }, [path]);
-  useEffect(() => {
-    run();
-  }, [run]);
-  return { ...state, reload: run };
-}
-
-const str = (v: unknown) => (v === null || v === undefined ? "—" : String(v));
-
-function Kpi({
-  label, source, variant, href,
-}: {
-  label: string;
-  source: Source<Row[]>;
-  variant: "dark" | "white" | "muted";
+type Step = {
+  title: string;
+  body: string;
   href: string;
-}) {
-  const dark = variant === "dark";
-  return (
-    <Card variant={variant} className="flex min-h-[180px] flex-col justify-between">
-      <p className={`text-sm font-medium ${dark ? "text-ink-foreground/70" : "text-muted"}`}>
-        {label}
-      </p>
-      <p className="num text-5xl font-semibold tracking-tight">
-        {source.status === "loading" ? "…" : source.status === "error" ? "n/a" : source.data.length}
-      </p>
-      <Link
-        href={href}
-        className={`inline-flex w-fit items-center gap-1 border-t border-dashed pt-3 text-sm underline-offset-4 hover:underline ${
-          dark ? "border-white/20" : "border-black/15"
-        }`}
-      >
-        Open <ArrowRight className="size-3.5" />
-      </Link>
-    </Card>
-  );
+  cta: string;
+  also?: { href: string; cta: string };
+  done?: (c: Counts) => boolean | null;
+};
+
+const STEPS: Step[] = [
+  {
+    title: "Look at the market",
+    body: "Pick an instrument and read its chart. Switch timeframes and turn on SMA, EMA, Bollinger Bands or RSI to see how it has behaved. Need a ticker that is not listed? Type it into the Add box. It is checked against real price data before it is saved.",
+    href: "/markets",
+    cta: "Open Markets",
+    done: (c) => (c.instruments === null ? null : c.instruments > 0),
+  },
+  {
+    title: "Compare instruments",
+    body: "Select 2 to 6 instruments and see them on identical dates: growth of 100, volatility, drawdown and how closely they move together. Use it so you do not build two strategies on what is really the same bet.",
+    href: "/research-lab",
+    cta: "Open Research Lab",
+  },
+  {
+    title: "Pick a strategy",
+    body: "Read each strategy's exact rule and default settings. Seven are available: Buy and Hold (the baseline), MA Crossover, Momentum, Mean Reversion, RSI, Bollinger Bands and Breakout.",
+    href: "/strategy-builder",
+    cta: "Open Strategy Builder",
+  },
+  {
+    title: "Run a backtest",
+    body: "Choose instrument, strategy, dates, capital and costs, then run it. Keep the default commission and slippage at first. A strategy that only works with zero costs does not work.",
+    href: "/backtesting",
+    cta: "Open Backtesting",
+    done: (c) => (c.backtests === null ? null : c.backtests > 0),
+  },
+  {
+    title: "Check the risk",
+    body: "Select a saved backtest to see its drawdown, rolling volatility, VaR, CVaR and return distribution. Ask yourself whether you could have sat through the worst stretch without quitting.",
+    href: "/risk-analytics",
+    cta: "Open Risk Analytics",
+  },
+  {
+    title: "See the market state",
+    body: "Find out whether the instrument was trending, ranging or turbulent, and how long each state usually lasts. Then compare that with when your strategy made or lost money.",
+    href: "/regime-explorer",
+    cta: "Open Regime Explorer",
+  },
+  {
+    title: "Stress-test it",
+    body: "Run every strategy on one instrument, or sweep one parameter, and rank the results. Then put two saved backtests side by side. Expect a winner picked from many variants to look worse on data it has not seen.",
+    href: "/experiments",
+    cta: "Open Experiments",
+    also: { href: "/compare", cta: "Open Compare" },
+    done: (c) => (c.experiments === null ? null : c.experiments > 0),
+  },
+];
+
+const FEATURES: [string, string, string][] = [
+  ["Markets", "/markets", "Charts, indicators and real daily, weekly and monthly prices. Add any ticker Yahoo Finance knows."],
+  ["Research Lab", "/research-lab", "Compare up to six instruments on the same dates: growth, risk statistics and correlations."],
+  ["Strategy Builder", "/strategy-builder", "Seven strategies with their exact rules and default settings."],
+  ["Backtesting", "/backtesting", "Replay a strategy over history with costs, then read the equity curve and every trade."],
+  ["Risk Analytics", "/risk-analytics", "Drawdown, volatility, VaR and CVaR measured on a saved backtest."],
+  ["Regime Explorer", "/regime-explorer", "Trend, volatility and K-Means detectors vote on the market state at every bar."],
+  ["Experiments", "/experiments", "Rank every strategy, or sweep one setting, on the same instrument and window."],
+  ["Compare", "/compare", "Two saved backtests side by side, normalised to 100 at their own start."],
+];
+
+const GLOSSARY: { group: string; items: [string, string][] }[] = [
+  {
+    group: "Return",
+    items: [
+      ["Total return", "How much the account grew or shrank over the window, after costs."],
+      ["Buy & hold", "What you would have made by simply owning the instrument over the same window. This is the bar a strategy has to beat."],
+      ["vs buy & hold", "Strategy return minus buy-and-hold return, in percentage points. Negative means owning it was better."],
+      ["CAGR", "Total return converted to a yearly compounding rate, so windows of different lengths can be compared."],
+    ],
+  },
+  {
+    group: "Return for the risk taken",
+    items: [
+      ["Sharpe", "Average return above the risk-free rate, per unit of volatility, annualised. Higher is better. Around 1 is decent, but it means little from a handful of trades."],
+      ["Sortino", "Like Sharpe, but only penalises falls. Useful when the big moves are mostly up."],
+      ["Calmar", "CAGR divided by the maximum drawdown. How much yearly return you earned per unit of worst-case pain."],
+    ],
+  },
+  {
+    group: "Risk",
+    items: [
+      ["Volatility (ann.)", "How much returns swing around, scaled to a year. Higher means a bumpier ride."],
+      ["Max drawdown", "The worst peak-to-trough fall of the account. The honest question is whether you would have held on through it."],
+      ["VaR 95% (1 bar)", "The loss that was exceeded on only the worst 5% of bars. A tail measure, not a limit."],
+      ["CVaR 95%", "The average loss on those worst 5% of bars. It tells you how bad the bad days were."],
+    ],
+  },
+  {
+    group: "Trades",
+    items: [
+      ["Win rate", "Share of closed trades that made money. A low win rate can still be fine if the winners are large."],
+      ["Profit factor", "Total profit from winners divided by total loss from losers. Above 1 means the strategy made money overall."],
+      ["Time in market", "Share of bars the strategy held a position. Low exposure explains why returns and risk are both lower."],
+      ["Trades", "Number of closed round trips. With very few, every other number is weak evidence."],
+    ],
+  },
+  {
+    group: "Regimes",
+    items: [
+      ["Bull / Bear / Sideways", "Rising, falling or range-bound, from the recent 60-bar return against the 100-bar average."],
+      ["High volatility", "Recent volatility is in the top 20% of everything seen so far."],
+      ["Mixed signals", "The detectors disagree. It is shown rather than guessed."],
+      ["Confidence", "Votes for the winning regime divided by votes cast. 67% means two of three agreed."],
+      ["Transitions", "The chance the next bar is the column regime, given today is the row regime. The diagonal is how sticky a state is."],
+    ],
+  },
+  {
+    group: "Research Lab",
+    items: [
+      ["Correlation", "From −1 to +1: how closely two instruments' returns move together. +1 is lockstep, 0 is unrelated, negative moves the opposite way."],
+      ["Rolling correlation", "The same measure over a moving window. It usually rises when markets sell off, exactly when you want diversification."],
+      ["Skew", "Negative means a longer tail of big losses than big gains."],
+      ["Excess kurtosis", "Above 0 means fatter tails than a normal distribution: extreme days happen more often than a bell curve says."],
+      ["Lag-1 autocorrelation", "Does a rise tend to follow a rise (positive) or a fall (negative)? Near 0 means yesterday tells you little."],
+    ],
+  },
+];
+
+const HONEST: string[] = [
+  "A signal on one bar is traded at the next bar's open, never at the price that created it.",
+  "Commission and slippage are charged on every entry and exit.",
+  "Signals and regime labels use only data available at that moment. Tests cut off the future and check nothing earlier changes.",
+  "Every result is shown beside buy and hold on the same window.",
+  "A number that cannot be calculated shows a dash. It is never filled with zero or a guess.",
+  "A run that fails is saved as failed with its error. Nothing is faked to look like a result.",
+];
+
+const LIMITS: string[] = [
+  "Long or flat only. Strategies buy or sit in cash. They never short.",
+  "Research only. Nothing here places an order or connects to a broker.",
+  "Prices come from free Yahoo Finance data, adjusted for splits and dividends. Gaps and later revisions are possible. The source is shown on each result.",
+  "A backtest describes the past. A rule that fit history can fail on new data, so test it on a different period before believing it.",
+  "More variants means more luck. Pick the best of twenty and you have partly picked the best noise.",
+  "Costs are estimates. Real fills, taxes, borrowing and thin liquidity can be worse.",
+  "Few trades means weak evidence. Sharpe or win rate from a handful of trades says little.",
+];
+
+const FAQ: [string, string][] = [
+  [
+    "Why does my strategy lose to buy and hold?",
+    "That is normal. Most simple rules underperform simply owning a strong stock in a rising market. What a rule can offer is a smaller drawdown, so compare risk as well as return.",
+  ],
+  [
+    "Why do some numbers show a dash?",
+    "A dash means the number is undefined: for example Sharpe when returns never change, or profit factor when there was no losing trade. It is never replaced with zero.",
+  ],
+  [
+    "Where does the price data come from?",
+    "Yahoo Finance through the free yfinance library, cached on your machine. The source and fetch time appear on every result.",
+  ],
+  [
+    "Why does my backtest start later than the date I chose?",
+    "Indicators need warm-up history, and the data may begin later than your start date. The result lists the real first and last bar and warns when they differ.",
+  ],
+  [
+    "Can I trade with this?",
+    "No. It is a simulation and research tool. No orders are placed, and nothing here is financial advice.",
+  ],
+];
+
+function Eyebrow({ children }: { children: React.ReactNode }) {
+  return <p className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-muted">{children}</p>;
 }
 
-function PanelState({
-  source, empty, emptyHint,
-}: {
-  source: Source<Row[]>;
-  empty: string;
-  emptyHint: string;
-}) {
-  if (source.status === "loading")
-    return <div className="h-24 animate-pulse rounded-2xl bg-card-muted" />;
-  if (source.status === "error")
-    return (
-      <p className="rounded-2xl bg-negative/10 p-4 text-sm text-negative">
-        Could not load: {source.error}
-      </p>
-    );
-  if (source.data.length === 0)
-    return (
-      <div className="rounded-2xl border border-dashed border-border p-6 text-center">
-        <p className="font-medium">{empty}</p>
-        <p className="mt-1 text-sm text-muted">{emptyHint}</p>
-      </div>
-    );
-  return null;
-}
+const primaryBtn =
+  "inline-flex items-center gap-2 rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-ink-foreground transition hover:opacity-90";
+const ghostBtn =
+  "glass inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition hover:opacity-90";
 
-export default function OverviewPage() {
-  const markets = useSource("/v1/markets/");
-  const strategies = useSource("/v1/strategies/");
-  const backtests = useSource("/v1/backtesting/");
-  const experiments = useSource("/v1/backtesting/experiments");
+export default function HomePage() {
+  const [counts, setCounts] = useState<Counts>({ instruments: null, strategies: null, backtests: null, experiments: null });
 
-  const reloadAll = () => {
-    markets.reload();
-    strategies.reload();
-    backtests.reload();
-    experiments.reload();
-  };
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      countOf("/v1/markets/"),
+      countOf("/v1/strategies/"),
+      countOf("/v1/backtesting/?status=completed&limit=1"),
+      countOf("/v1/backtesting/experiments"),
+    ]).then(([instruments, strategies, backtests, experiments]) => {
+      if (!cancelled) setCounts({ instruments, strategies, backtests, experiments });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const steps = [
-    { label: "Instruments loaded", done: markets.data.length > 0, href: "/markets" },
-    { label: "Strategy configured", done: strategies.data.length > 0, href: "/strategy-builder" },
-    { label: "Backtest completed", done: backtests.data.length > 0, href: "/backtesting" },
-    { label: "Experiment saved", done: experiments.data.length > 0, href: "/experiments" },
-  ];
+  const show = (n: number | null) => (n === null ? "—" : String(n));
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <h1 className="text-4xl font-semibold tracking-tight">Overview</h1>
-          <p className="mt-1 text-sm text-muted">Research environment status</p>
-        </div>
-        <button
-          onClick={reloadAll}
-          className="flex items-center gap-2 rounded-full border border-border bg-card px-4 py-2 text-sm font-medium shadow-soft hover:bg-card-muted"
-        >
-          <RefreshCw className="size-4" /> Refresh
-        </button>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi label="Instruments" source={markets} variant="dark" href="/markets" />
-        <Kpi label="Strategies" source={strategies} variant="white" href="/strategy-builder" />
-        <Kpi label="Backtests" source={backtests} variant="muted" href="/backtesting" />
-        <Kpi label="Experiments" source={experiments} variant="muted" href="/experiments" />
-      </div>
-
-      <Card variant="dark" className="grid gap-6 md:grid-cols-[1fr_1.2fr]">
-        <div>
-          <h2 className="text-xl font-semibold">Research pipeline</h2>
-          <p className="mt-2 text-sm text-ink-foreground/70">
-            Markets → Strategy → Backtest → Risk → Experiments. Each step turns on when real
-            data exists for it.
+    <div className="mx-auto max-w-6xl space-y-24 pb-12">
+      <section className="space-y-5">
+        <Card variant="white" className="p-8 md:p-14">
+          <p className="mb-5 text-xs font-semibold uppercase tracking-[0.2em] text-muted">Veyra Quant · quantitative research</p>
+          <h1 className="max-w-4xl text-5xl font-semibold leading-[1.05] tracking-tight md:text-7xl">
+            Test the idea before it tests your account.
+          </h1>
+          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-muted">
+            Veyra Quant is a research workspace for rule-based trading. Choose an instrument and a strategy, replay it over real historical prices, and see both what it would have earned and how much it would have hurt along the way.
           </p>
-        </div>
-        <ul className="grid gap-2 sm:grid-cols-2">
-          {steps.map((s) => (
-            <li key={s.label}>
-              <Link
-                href={s.href}
-                className="flex items-center justify-between rounded-2xl bg-white/10 px-4 py-3 text-sm hover:bg-white/15"
-              >
-                <span>{s.label}</span>
-                <span
-                  className={`size-2.5 rounded-full ${s.done ? "bg-positive" : "bg-white/30"}`}
-                />
-              </Link>
-            </li>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link href="/backtesting" className={primaryBtn}>
+              Run a backtest <ArrowRight className="size-4" />
+            </Link>
+            <a href="#guide" className={ghostBtn}>Read the guide</a>
+          </div>
+          <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted">
+            {["Real Yahoo Finance prices", "Fills on the next bar's open", "Costs on every trade", "Research only, no live trading"].map((t) => (
+              <li key={t} className="flex items-center gap-1.5"><Check className="size-3.5" />{t}</li>
+            ))}
+          </ul>
+        </Card>
+
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {(
+            [
+              ["Instruments", counts.instruments],
+              ["Strategies", counts.strategies],
+              ["Saved backtests", counts.backtests],
+              ["Experiments", counts.experiments],
+            ] as const
+          ).map(([label, n]) => (
+            <Card key={label} variant="muted" className="p-5">
+              <div className="text-xs text-muted">{label}</div>
+              <div className="num mt-1 text-3xl font-semibold">{show(n)}</div>
+            </Card>
           ))}
-        </ul>
-      </Card>
+        </div>
+        <p className="text-center text-xs text-muted">Live counts from your own workspace.</p>
+      </section>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card variant="white">
-          <h2 className="mb-4 text-lg font-semibold">Instrument watchlist</h2>
-          <PanelState
-            source={markets}
-            empty="No instruments loaded"
-            emptyHint="Open Markets to load instruments."
-          />
-          {markets.status === "ok" && markets.data.length > 0 && (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-muted">
-                  <th className="pb-2 font-medium">Symbol</th>
-                  <th className="pb-2 font-medium">Name</th>
-                  <th className="pb-2 font-medium">Class</th>
-                </tr>
-              </thead>
-              <tbody>
-                {markets.data.slice(0, 8).map((m, i) => (
-                  <tr key={i} className="border-t border-border">
-                    <td className="num py-2 font-medium">{str(m.symbol)}</td>
-                    <td className="py-2">{str(m.name)}</td>
-                    <td className="py-2 text-muted">{str(m.asset_class)}</td>
-                  </tr>
+      <section>
+        <Eyebrow>The problem</Eyebrow>
+        <h2 className="max-w-3xl text-3xl font-semibold tracking-tight md:text-5xl">Most trading ideas never get tested honestly.</h2>
+        <div className="mt-8 grid gap-4 md:grid-cols-3">
+          {[
+            ["Charts flatter you", "You remember the setups that worked. You never see the ones that would have lost money, so every idea looks better than it is."],
+            ["Backtests cheat without telling you", "A common bug lets a strategy trade at a price it could not have known, or ignores fees. The result looks great and is worthless."],
+            ["One number hides the pain", "A strategy that returned +25% can still have fallen 29% on the way. Return without risk is half the story."],
+          ].map(([t, b]) => (
+            <Card key={t} variant="white">
+              <h3 className="text-lg font-semibold">{t}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-muted">{b}</p>
+            </Card>
+          ))}
+        </div>
+        <Card variant="muted" className="mt-4">
+          <h3 className="font-semibold">What Veyra does about it</h3>
+          <ul className="mt-3 grid gap-2 md:grid-cols-2">
+            {HONEST.map((h) => (
+              <li key={h} className="flex gap-2 text-sm text-muted">
+                <Check className="mt-0.5 size-4 shrink-0 text-positive" />
+                {h}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </section>
+
+      <section>
+        <Eyebrow>What is inside</Eyebrow>
+        <h2 className="max-w-3xl text-3xl font-semibold tracking-tight md:text-5xl">Eight tools, one workflow.</h2>
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {FEATURES.map(([name, href, text]) => (
+            <Link key={name} href={href} className="group">
+              <Card variant="white" className="h-full transition group-hover:-translate-y-0.5">
+                <h3 className="flex items-center justify-between font-semibold">
+                  {name}
+                  <ArrowRight className="size-4 opacity-40 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted">{text}</p>
+              </Card>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section id="guide" className="scroll-mt-28">
+        <Eyebrow>Step by step</Eyebrow>
+        <h2 className="max-w-3xl text-3xl font-semibold tracking-tight md:text-5xl">From a hunch to a tested result.</h2>
+        <p className="mt-3 max-w-2xl text-sm text-muted">Follow the steps in order the first time. A tick means your workspace already has that step done.</p>
+        <ol className="mt-8 space-y-4">
+          {STEPS.map((s, i) => {
+            const state = s.done ? s.done(counts) : null;
+            return (
+              <li key={s.title}>
+                <Card variant="white" className="flex flex-col gap-4 md:flex-row md:items-start">
+                  <span className="num flex size-12 shrink-0 items-center justify-center rounded-full bg-ink text-lg font-semibold text-ink-foreground">
+                    {i + 1}
+                  </span>
+                  <div className="flex-1">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h3 className="text-xl font-semibold">{s.title}</h3>
+                      {state === true && (
+                        <span className="flex items-center gap-1 rounded-full bg-positive/15 px-2.5 py-0.5 text-xs font-medium text-positive">
+                          <Check className="size-3" /> Done
+                        </span>
+                      )}
+                      {state === false && (
+                        <span className="rounded-full bg-foreground/10 px-2.5 py-0.5 text-xs text-muted">Not yet</span>
+                      )}
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-muted">{s.body}</p>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <Link href={s.href} className={primaryBtn}>
+                        {s.cta} <ArrowRight className="size-4" />
+                      </Link>
+                      {s.also && (
+                        <Link href={s.also.href} className={ghostBtn}>
+                          {s.also.cta}
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </Card>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <section>
+        <Eyebrow>Reading the results</Eyebrow>
+        <h2 className="max-w-3xl text-3xl font-semibold tracking-tight md:text-5xl">What every number means.</h2>
+        <div className="mt-8 grid gap-4 lg:grid-cols-2">
+          {GLOSSARY.map((g) => (
+            <Card key={g.group} variant="white">
+              <h3 className="mb-3 text-lg font-semibold">{g.group}</h3>
+              <dl className="space-y-3">
+                {g.items.map(([term, text]) => (
+                  <div key={term}>
+                    <dt className="text-sm font-medium">{term}</dt>
+                    <dd className="text-sm leading-relaxed text-muted">{text}</dd>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
+              </dl>
+            </Card>
+          ))}
+        </div>
+      </section>
 
-        <Card variant="white">
-          <h2 className="mb-4 text-lg font-semibold">Recent backtests</h2>
-          <PanelState
-            source={backtests}
-            empty="No backtests yet"
-            emptyHint="Run one in Backtesting to see results here."
-          />
-          {backtests.status === "ok" && backtests.data.length > 0 && (
-            <ul className="space-y-2 text-sm">
-              {backtests.data.slice(0, 6).map((b, i) => (
-                <li
-                  key={i}
-                  className="flex items-center justify-between rounded-2xl bg-card-muted px-4 py-3"
-                >
-                  <span className="font-medium">{str(b.name ?? b.id)}</span>
-                  <span className="text-muted">{str(b.status)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+      <section>
+        <Eyebrow>Before you trust a result</Eyebrow>
+        <h2 className="max-w-3xl text-3xl font-semibold tracking-tight md:text-5xl">What this cannot tell you.</h2>
+        <Card variant="white" className="mt-8">
+          <ul className="space-y-3">
+            {LIMITS.map((l) => (
+              <li key={l} className="flex gap-3 text-sm leading-relaxed text-muted">
+                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-foreground/40" />
+                {l}
+              </li>
+            ))}
+          </ul>
         </Card>
-      </div>
+      </section>
+
+      <section>
+        <Eyebrow>Questions</Eyebrow>
+        <h2 className="max-w-3xl text-3xl font-semibold tracking-tight md:text-5xl">Quick answers.</h2>
+        <div className="mt-8 space-y-3">
+          {FAQ.map(([q, a]) => (
+            <details key={q} className="glass group rounded-2xl px-5 py-4">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-medium [&::-webkit-details-marker]:hidden">
+                {q}
+                <ChevronDown className="size-4 shrink-0 transition group-open:rotate-180" />
+              </summary>
+              <p className="mt-3 text-sm leading-relaxed text-muted">{a}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <Card variant="dark" className="p-8 text-center md:p-14">
+          <h2 className="text-3xl font-semibold tracking-tight md:text-5xl">Start with one honest backtest.</h2>
+          <p className="mx-auto mt-3 max-w-xl text-sm opacity-70">
+            Run Buy and Hold first. Every other strategy has to beat it, and now you know what to measure it with.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Link
+              href="/backtesting"
+              className="inline-flex items-center gap-2 rounded-full bg-ink-foreground px-5 py-2.5 text-sm font-semibold text-ink transition hover:opacity-90"
+            >
+              Run a backtest <ArrowRight className="size-4" />
+            </Link>
+            <Link href="/markets" className="inline-flex items-center gap-2 rounded-full border border-current/30 px-5 py-2.5 text-sm font-semibold transition hover:opacity-80">
+              Browse markets
+            </Link>
+          </div>
+          <p className="mt-8 text-xs opacity-60">Veyra Quant is a research and simulation tool. Nothing here is financial advice.</p>
+        </Card>
+      </section>
     </div>
   );
 }
