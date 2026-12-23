@@ -89,11 +89,24 @@ def add_instrument(req: AddInstrumentRequest, db: Session = Depends(get_db)):
     if hist is None or hist.empty or "Close" not in hist.columns:
         raise HTTPException(status_code=404, detail=f"No price data found for {symbol}. Check the ticker.")
 
+    # Yahoo's quote-summary/info endpoint can fail independently of the chart
+    # endpoint. The history response already contains instrumentType metadata,
+    # so prefer that source and keep .info as a fallback for descriptive fields.
+    try:
+        history_metadata = ticker.history_metadata or {}
+    except Exception:
+        history_metadata = {}
+
     try:
         info = ticker.info or {}
     except Exception:
         info = {}
-    quote_type = str(info.get("quoteType") or "").upper()
+
+    quote_type = str(
+        history_metadata.get("instrumentType")
+        or info.get("quoteType")
+        or ""
+    ).upper()
     asset_class = QUOTE_CLASS.get(quote_type)
     if asset_class is None:
         raise HTTPException(
@@ -108,10 +121,16 @@ def add_instrument(req: AddInstrumentRequest, db: Session = Depends(get_db)):
         "symbol": symbol,
         "name": info.get("longName") or info.get("shortName") or symbol,
         "asset_class": asset_class,
-        "exchange": info.get("fullExchangeName") or info.get("exchange") or "UNKNOWN",
+        "exchange": (
+            info.get("fullExchangeName")
+            or info.get("exchange")
+            or history_metadata.get("exchangeName")
+            or "UNKNOWN"
+        ),
     }
-    if info.get("currency"):
-        values["currency"] = info["currency"]
+    currency = info.get("currency") or history_metadata.get("currency")
+    if currency:
+        values["currency"] = currency
 
     cols = {c.name: c for c in Instrument.__table__.columns}
     values = {k: v for k, v in values.items() if k in cols}
