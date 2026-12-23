@@ -31,6 +31,37 @@ from quant_engine.backtesting.vector_engine import (
 )
 from quant_engine.strategies.signals import SIGNAL_FUNCS, compute_signals, default_params
 
+
+BUILTIN_STRATEGY_DESCRIPTIONS = {
+    "ma_crossover": "Long when the short moving average is above the long moving average.",
+    "momentum": "Long when trailing momentum exceeds the configured threshold.",
+    "mean_reversion": "Long after a downside z-score extreme; exit on recovery.",
+    "rsi": "Long when RSI is oversold; exit when RSI becomes overbought.",
+    "bollinger": "Long below the lower Bollinger Band; exit at the middle band.",
+    "breakout": "Long on a breakout above the prior high; exit below the prior low.",
+    "buy_hold": "Always-long benchmark strategy.",
+}
+
+
+def ensure_builtin_strategies(db: Session) -> None:
+    """Idempotently seed every implemented engine strategy into the active database."""
+    existing = set(db.execute(select(Strategy.name)).scalars().all())
+    added = False
+    for name in SIGNAL_FUNCS:
+        if name in existing:
+            continue
+        db.add(
+            Strategy(
+                name=name,
+                description=BUILTIN_STRATEGY_DESCRIPTIONS[name],
+                strategy_type=name,
+                parameters=default_params(name),
+            )
+        )
+        added = True
+    if added:
+        db.commit()
+
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/backtesting", tags=["backtesting"])
 
@@ -435,6 +466,7 @@ def get_experiment(experiment_id: int, db: Session = Depends(get_db)):
 @router.get("/strategy-params", response_model=dict)
 def strategy_params(db: Session = Depends(get_db)):
     """Engine-defined parameters and defaults for every strategy the engine can run."""
+    ensure_builtin_strategies(db)
     rows = db.execute(select(Strategy)).scalars().all()
     out = []
     for st in rows:
