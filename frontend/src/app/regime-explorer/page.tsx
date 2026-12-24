@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
+import { completeOnboardingStep } from "@/lib/onboarding";
 import { Loader } from "@/components/ui/loader";
 import { RegimeChart } from "@/components/chart/regime-chart";
 import { REGIME_COLORS, regimeLabel } from "@/lib/regimes";
@@ -112,7 +113,7 @@ export default function RegimeExplorerPage() {
     let cancelled = false;
     setResp({ status: "loading" });
     getJson<Resp>(`/v1/markets/${encodeURIComponent(symbol)}/regimes?interval=${interval}&range=${range}`)
-      .then((d) => !cancelled && setResp({ status: "ok", data: d }))
+      .then((d) => { if (!cancelled) { setResp({ status: "ok", data: d }); completeOnboardingStep("6"); } })
       .catch((e: Error) => !cancelled && setResp({ status: "error", message: e.message }));
     return () => {
       cancelled = true;
