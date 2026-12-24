@@ -96,7 +96,7 @@ const CARDS: [string, string, string, (n: number | null | undefined) => string][
   ["current_drawdown", "Current drawdown", "Distance from the latest peak", pct1],
 ];
 
-function Histogram({ bins }: { bins: Risk["histogram"] }) {
+function Histogram({ bins, caption = "return per bar" }: { bins: Risk["histogram"]; caption?: string }) {
   if (bins.length === 0) return null;
   const max = Math.max(1, ...bins.map((b) => b.count));
   return (
@@ -119,7 +119,7 @@ function Histogram({ bins }: { bins: Risk["histogram"] }) {
       </div>
       <div className="num mt-2 flex justify-between text-xs text-muted">
         <span>{pct(bins[0].lo)}</span>
-        <span>return per bar</span>
+        <span>{caption}</span>
         <span>{pct(bins[bins.length - 1].hi)}</span>
       </div>
     </div>
@@ -323,7 +323,7 @@ function RiskContent() {
               ].map(([label, value]) => <div key={label} className="rounded-xl bg-card-muted p-3"><p className="text-xs text-muted">{label}</p><p className="num mt-1 font-semibold">{value}</p></div>)}
             </div>
             <div className="mt-5 grid gap-5 md:grid-cols-2">
-              <div><h4 className="mb-2 text-sm font-medium">Closed-trade return distribution</h4><Histogram bins={risk.data.trade_analysis.return_histogram} /></div>
+              <div><h4 className="mb-2 text-sm font-medium">Closed-trade return distribution</h4><Histogram bins={risk.data.trade_analysis.return_histogram} caption="return per trade" /></div>
               <div><h4 className="mb-2 text-sm font-medium">Holding-period distribution (bars)</h4><HoldingHistogram bins={risk.data.trade_analysis.holding_histogram} /></div>
             </div>
           </Card>
