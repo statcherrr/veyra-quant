@@ -28,7 +28,18 @@ type Risk = {
   metrics: Record<string, number | null>;
   drawdown: { t: string; value: number | null }[];
   rolling_vol: { t: string; value: number | null }[];
+  rolling_sharpe: { t: string; value: number | null }[];
   rolling_window: number;
+  monthly_returns: { year: number; month: number; return: number | null }[];
+  trade_analysis: {
+    closed_trades: number;
+    average_return: number | null;
+    median_return: number | null;
+    average_holding_bars: number | null;
+    median_holding_bars: number | null;
+    return_histogram: { lo: number; hi: number; count: number }[];
+    holding_histogram: { lo: number; hi: number; count: number }[];
+  };
   histogram: { lo: number; hi: number; count: number }[];
   assumptions: string[];
   warnings: string[];
@@ -239,7 +250,58 @@ function RiskContent() {
           </div>
 
           <Card variant="white">
-            <h3 className="mb-3 font-semibold">Return distribution</h3>
+            <h3 className="mb-3 font-semibold">Rolling Sharpe ratio</h3>
+            <p className="mb-3 text-xs text-muted">{risk.data.rolling_window}-bar rolling Sharpe, annualised using the backtest interval and risk-free rate.</p>
+            <SeriesChart
+              variant="line"
+              precision={2}
+              data={risk.data.rolling_sharpe.flatMap((p) => (isNum(p.value) ? [{ time: p.t, value: p.value }] : []))}
+            />
+          </Card>
+
+          <Card variant="white">
+            <h3 className="mb-3 font-semibold">Monthly returns</h3>
+            <p className="mb-3 text-xs text-muted">Compounded monthly returns from the saved equity curve. Empty cells mean no observations.</p>
+            <div className="overflow-x-auto">
+              <table className="num min-w-[680px] w-full text-xs">
+                <thead><tr className="text-muted"><th className="py-2 text-left">Year</th>{["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"].map((m) => <th key={m} className="px-1 py-2 text-right">{m}</th>)}</tr></thead>
+                <tbody>
+                  {Array.from(new Set(risk.data.monthly_returns.map((p) => p.year))).sort((a,b) => a-b).map((year) => (
+                    <tr key={year} className="border-t border-border">
+                      <th className="py-2 text-left font-medium">{year}</th>
+                      {Array.from({ length: 12 }, (_, i) => {
+                        const point = risk.data.monthly_returns.find((p) => p.year === year && p.month === i + 1);
+                        const value = point?.return;
+                        return <td key={i} className="px-1 py-2 text-right">
+                          {isNum(value) ? <span className={`inline-block min-w-12 rounded-md px-1.5 py-1 ${value >= 0 ? "bg-positive/15 text-positive" : "bg-negative/15 text-negative"}`}>{pct(value)}</span> : <span className="text-muted">—</span>}
+                        </td>;
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card variant="white">
+            <h3 className="mb-3 font-semibold">Trade and holding-period analysis</h3>
+            <p className="mb-3 text-xs text-muted">{risk.data.trade_analysis.closed_trades} closed trades; open positions are excluded from trade-level distributions.</p>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              {[
+                ["Average trade return", pct(risk.data.trade_analysis.average_return)],
+                ["Median trade return", pct(risk.data.trade_analysis.median_return)],
+                ["Average holding period", isNum(risk.data.trade_analysis.average_holding_bars) ? risk.data.trade_analysis.average_holding_bars.toFixed(1) + " bars" : "—"],
+                ["Median holding period", isNum(risk.data.trade_analysis.median_holding_bars) ? risk.data.trade_analysis.median_holding_bars.toFixed(1) + " bars" : "—"],
+              ].map(([label, value]) => <div key={label} className="rounded-xl bg-card-muted p-3"><p className="text-xs text-muted">{label}</p><p className="num mt-1 font-semibold">{value}</p></div>)}
+            </div>
+            <div className="mt-5 grid gap-5 md:grid-cols-2">
+              <div><h4 className="mb-2 text-sm font-medium">Closed-trade return distribution</h4><Histogram bins={risk.data.trade_analysis.return_histogram} /></div>
+              <div><h4 className="mb-2 text-sm font-medium">Holding-period distribution (bars)</h4><Histogram bins={risk.data.trade_analysis.holding_histogram} /></div>
+            </div>
+          </Card>
+
+          <Card variant="white">
+            <h3 className="mb-3 font-semibold">Return distribution by bar</h3>
             <Histogram bins={risk.data.histogram} />
           </Card>
 
