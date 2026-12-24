@@ -370,7 +370,6 @@ export default function HomePage() {
         <p className="mt-3 max-w-2xl text-sm text-muted">Follow the steps in order the first time. A tick means your workspace already has that step done.</p>
         <ol className="mt-8 space-y-4">
           {STEPS.map((s, i) => {
-            const state = s.done ? s.done(counts) : null;
             const stepId = String(i + 1);
             const isDone = completedSteps.includes(stepId);
             return (
