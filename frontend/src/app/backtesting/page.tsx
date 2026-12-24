@@ -58,7 +58,17 @@ const ratio = (n: unknown) => (isNum(n) ? n.toFixed(2) : "—");
 const px = (n: unknown) => (isNum(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "—");
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init });
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20000);
+  let r: Response;
+  try {
+    r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init, signal: init?.signal ?? controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("The request timed out after 20 seconds. Check the connection and try again.");
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
   const body: unknown = await r.json().catch(() => null);
   if (!r.ok) {
     const detail = (body as { detail?: unknown } | null)?.detail;
@@ -134,8 +144,11 @@ export default function BacktestingPage() {
         const inst = Array.isArray(m) ? m : (m.items ?? []);
         setStrategies(s.items);
         setInstruments(inst);
-        setStrategyId(s.items[0]?.id ?? null);
-        setInstrumentId(inst[0]?.id ?? null);
+        const query = new URLSearchParams(window.location.search);
+        const requestedStrategy = query.get("strategy");
+        const requestedSymbol = query.get("symbol");
+        setStrategyId(s.items.find((item) => item.name === requestedStrategy)?.id ?? s.items[0]?.id ?? null);
+        setInstrumentId(inst.find((item) => item.symbol === requestedSymbol)?.id ?? inst[0]?.id ?? null);
         setBoot({ loading: false, error: null });
       })
       .catch((e: Error) => !cancelled && setBoot({ loading: false, error: e.message }));
