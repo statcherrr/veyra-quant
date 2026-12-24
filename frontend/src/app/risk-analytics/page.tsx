@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Card } from "@/components/ui/card";
+import { completeOnboardingStep } from "@/lib/onboarding";
 import { Loader } from "@/components/ui/loader";
 import { SeriesChart } from "@/components/chart/series-chart";
 import { strategyLabel } from "@/lib/format";
@@ -172,7 +173,7 @@ function RiskContent() {
     let cancelled = false;
     setRisk({ status: "loading" });
     getJson<Risk>(`/v1/backtesting/${selectedId}/risk`)
-      .then((d) => !cancelled && setRisk({ status: "ok", data: d }))
+      .then((d) => { if (!cancelled) { setRisk({ status: "ok", data: d }); completeOnboardingStep("5"); } })
       .catch((e: Error) => !cancelled && setRisk({ status: "error", message: e.message }));
     return () => {
       cancelled = true;
