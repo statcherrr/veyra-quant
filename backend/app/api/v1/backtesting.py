@@ -525,8 +525,47 @@ def backtest_risk(backtest_id: int, db: Session = Depends(get_db)):
     var99, cvar99, k99 = tail(0.99)
 
     win = max(5, min(30, n // 4))
-    rv = pd.Series(r).rolling(win).std(ddof=1).to_numpy() * math.sqrt(ppy)
+    return_series = pd.Series(r)
+    rv = return_series.rolling(win).std(ddof=1).to_numpy() * math.sqrt(ppy)
     rolling = [{"t": dates[i], "value": nf(rv[i] * 100)} for i in range(n) if math.isfinite(rv[i])]
+
+    excess = return_series - rf / ppy
+    roll_mean = excess.rolling(win).mean()
+    roll_std = excess.rolling(win).std(ddof=1)
+    roll_sharpe = (roll_mean / roll_std * math.sqrt(ppy)).to_numpy()
+    rolling_sharpe = [
+        {"t": dates[i], "value": nf(roll_sharpe[i])}
+        for i in range(n) if math.isfinite(roll_sharpe[i])
+    ]
+
+    monthly_frame = pd.DataFrame({"date": pd.to_datetime(dates), "return": r})
+    monthly_frame["year"] = monthly_frame["date"].dt.year
+    monthly_frame["month"] = monthly_frame["date"].dt.month
+    monthly = monthly_frame.groupby(["year", "month"])["return"].apply(
+        lambda values: float((1.0 + values).prod() - 1.0)
+    )
+    monthly_returns = [
+        {"year": int(year), "month": int(month), "return": nf(value)}
+        for (year, month), value in monthly.items()
+    ]
+
+    closed_trades = [t for t in (bt.trades or []) if not t.get("open")]
+    trade_returns = [float(t["return_pct"]) for t in closed_trades if t.get("return_pct") is not None]
+    holding_bars = [int(t["bars_held"]) for t in closed_trades if t.get("bars_held") is not None]
+    trade_histogram = []
+    if trade_returns:
+        trade_counts, trade_edges = np.histogram(trade_returns, bins=min(12, max(4, len(trade_returns))))
+        trade_histogram = [
+            {"lo": nf(trade_edges[i]), "hi": nf(trade_edges[i + 1]), "count": int(trade_counts[i])}
+            for i in range(len(trade_counts))
+        ]
+    holding_histogram = []
+    if holding_bars:
+        hold_counts, hold_edges = np.histogram(holding_bars, bins=min(10, max(3, len(holding_bars))))
+        holding_histogram = [
+            {"lo": nf(hold_edges[i]), "hi": nf(hold_edges[i + 1]), "count": int(hold_counts[i])}
+            for i in range(len(hold_counts))
+        ]
 
     longest = streak = 0
     for v in dd:
@@ -599,7 +638,18 @@ def backtest_risk(backtest_id: int, db: Session = Depends(get_db)):
         "metrics": metrics,
         "drawdown": [{"t": dates[i], "value": nf(dd[i] * 100)} for i in range(n)],
         "rolling_vol": rolling,
+        "rolling_sharpe": rolling_sharpe,
         "rolling_window": win,
+        "monthly_returns": monthly_returns,
+        "trade_analysis": {
+            "closed_trades": len(closed_trades),
+            "average_return": nf(float(np.mean(trade_returns))) if trade_returns else None,
+            "median_return": nf(float(np.median(trade_returns))) if trade_returns else None,
+            "average_holding_bars": nf(float(np.mean(holding_bars))) if holding_bars else None,
+            "median_holding_bars": nf(float(np.median(holding_bars))) if holding_bars else None,
+            "return_histogram": trade_histogram,
+            "holding_histogram": holding_histogram,
+        },
         "histogram": hist,
         "assumptions": assumptions,
         "warnings": warnings,
