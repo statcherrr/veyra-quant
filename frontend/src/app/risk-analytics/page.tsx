@@ -51,7 +51,17 @@ type Load<T> =
   | { status: "ok"; data: T };
 
 async function getJson<T>(path: string): Promise<T> {
-  const r = await fetch(path, { headers: { Accept: "application/json" } });
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20000);
+  let r: Response;
+  try {
+    r = await fetch(path, { headers: { Accept: "application/json" }, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("The request timed out after 20 seconds. Check the connection and try again.");
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
   const body: unknown = await r.json().catch(() => null);
   if (!r.ok) {
     const detail = (body as { detail?: unknown } | null)?.detail;
