@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
+import { completeOnboardingStep } from "@/lib/onboarding";
 import { Loader } from "@/components/ui/loader";
 import { MultiChart, type Line } from "@/components/chart/multi-chart";
 import { SeriesChart } from "@/components/chart/series-chart";
@@ -124,7 +125,7 @@ export default function ResearchLabPage() {
     let cancelled = false;
     setResp({ status: "loading" });
     getJson<Resp>(`/v1/markets/research?symbols=${encodeURIComponent(key)}&interval=${interval}&range=${range}`)
-      .then((d) => !cancelled && setResp({ status: "ok", data: d }))
+      .then((d) => { if (!cancelled) { setResp({ status: "ok", data: d }); if (d.symbols.length >= 2) completeOnboardingStep("2"); } })
       .catch((e: Error) => !cancelled && setResp({ status: "error", message: e.message }));
     return () => {
       cancelled = true;
