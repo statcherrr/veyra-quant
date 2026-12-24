@@ -268,13 +268,21 @@ export default function BacktestingPage() {
           <Card variant="white" className="space-y-4 self-start">
             <h2 className="text-lg font-semibold">Configuration</h2>
 
-            <Field label="Instrument">
-              <select className={inputCls} value={instrumentId ?? ""} onChange={(e) => setInstrumentId(Number(e.target.value))}>
-                {instruments.map((i) => (
-                  <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>
-                ))}
-              </select>
-            </Field>
+            {instruments.length === 0 ? (
+              <div className="rounded-2xl bg-card-muted p-4 text-sm">
+                <p className="font-medium">Add an instrument to begin</p>
+                <p className="mt-1 text-xs text-muted">Backtesting needs a real instrument and historical price data. Add one in Markets, then return here.</p>
+                <a href="/markets" className="mt-3 inline-flex rounded-full bg-ink px-4 py-2 text-xs font-semibold text-ink-foreground">Open Markets</a>
+              </div>
+            ) : (
+              <Field label="Instrument">
+                <select className={inputCls} value={instrumentId ?? ""} onChange={(e) => setInstrumentId(Number(e.target.value))}>
+                  {instruments.map((i) => (
+                    <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
 
             <Field label="Strategy" hint={strategy?.description ?? undefined}>
               <select className={inputCls} value={strategyId ?? ""} onChange={(e) => setStrategyId(Number(e.target.value))}>
