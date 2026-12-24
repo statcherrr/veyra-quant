@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, ChevronDown } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Linkedin } from "lucide-react";
 import { Card } from "@/components/ui/card";
 
 type Counts = {
@@ -458,6 +458,36 @@ export default function HomePage() {
             </details>
           ))}
         </div>
+      </section>
+
+      <section id="about" className="scroll-mt-28">
+        <Eyebrow>About the builder</Eyebrow>
+        <Card variant="white" className="overflow-hidden p-7 md:p-10">
+          <div className="grid gap-8 md:grid-cols-[1fr_auto] md:items-center">
+            <div className="max-w-3xl">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">The person behind Veyra</p>
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight md:text-4xl">Hey, I’m Statcher Jean.</h2>
+              <p className="mt-4 text-sm leading-relaxed text-muted md:text-base">
+                I’m a 15-year-old student builder and a TKS Innovate 2026–27 participant. I’m interested in quantitative finance, financial markets, and software—and especially in what happens when you bring them together.
+              </p>
+              <p className="mt-3 text-sm leading-relaxed text-muted md:text-base">
+                I started building Veyra Quant to make strategy research more transparent and approachable: a place to test an idea against historical data, understand the risks behind the returns, and question the results instead of blindly trusting a backtest.
+              </p>
+              <p className="mt-3 text-sm leading-relaxed text-muted md:text-base">
+                I’m still learning, building, and figuring things out as I go. Veyra is part of that process—and I’m excited to keep improving it in public.
+              </p>
+              <p className="mt-5 text-xs font-medium text-muted">Statcher Jean <span className="mx-1.5 opacity-40">·</span> she/her <span className="mx-1.5 opacity-40">·</span> Student builder</p>
+            </div>
+            <a
+              href="https://www.linkedin.com/in/statcher-e-jean-6781bb440/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex w-fit items-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-ink-foreground transition hover:opacity-90"
+            >
+              <Linkedin className="size-4" /> Connect on LinkedIn <ArrowRight className="size-4" />
+            </a>
+          </div>
+        </Card>
       </section>
 
       <section>
