@@ -5,7 +5,7 @@ Nothing here fabricates data: provider failures surface as 404/502, failed runs 
 """
 import logging
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional, Union
 
@@ -615,3 +615,52 @@ def get_backtest(backtest_id: int, db: Session = Depends(get_db)):
     strat = db.get(Strategy, bt.strategy_id)
     inst = db.get(Instrument, bt.instrument_id)
     return _serialize(bt, strat.name if strat else None, inst.symbol if inst else None)
+
+class OutOfSampleRequest(BacktestRunRequest):
+    """Chronological holdout split; parameters are fixed before the test window."""
+    train_fraction: float = Field(0.7, gt=0.5, lt=0.9)
+
+
+@router.post("/validate", response_model=dict)
+def validate_out_of_sample(req: OutOfSampleRequest, db: Session = Depends(get_db)):
+    """Run fixed parameters on chronological in-sample and untouched out-of-sample windows.
+
+    Each segment is saved as a normal backtest so the user can inspect its full diagnostics.
+    This is a holdout evaluation, not parameter optimization or walk-forward validation.
+    """
+    if req.start_date >= req.end_date:
+        raise HTTPException(status_code=422, detail="start_date must be before end_date")
+    if req.end_date > date.today():
+        raise HTTPException(status_code=422, detail="end_date cannot be in the future")
+
+    span_days = (req.end_date - req.start_date).days
+    split_date = req.start_date + timedelta(days=int(span_days * req.train_fraction))
+    test_start = split_date + timedelta(days=1)
+    if (split_date - req.start_date).days < 60 or (req.end_date - test_start).days < 60:
+        raise HTTPException(
+            status_code=422,
+            detail="Choose a longer date range so both chronological segments have enough observations.",
+        )
+
+    common = req.model_dump(exclude={"train_fraction"})
+    in_sample = run_backtest_endpoint(
+        BacktestRunRequest(**{**common, "start_date": req.start_date, "end_date": split_date}),
+        db,
+    )
+    out_of_sample = run_backtest_endpoint(
+        BacktestRunRequest(**{**common, "start_date": test_start, "end_date": req.end_date}),
+        db,
+    )
+    return {
+        "method": "chronological_holdout",
+        "train_fraction": req.train_fraction,
+        "split_date": split_date.isoformat(),
+        "in_sample": in_sample,
+        "out_of_sample": out_of_sample,
+        "interpretation": (
+            "The same fixed strategy parameters were evaluated on two non-overlapping chronological windows. "
+            "The out-of-sample segment was not used to choose parameters. This is a single holdout test, "
+            "not walk-forward optimization, and does not eliminate selection bias."
+        ),
+    }
+
