@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, ChevronDown, Linkedin } from "lucide-react";
+import { ArrowRight, Check, ChevronDown } from "lucide-react";
 import { Card } from "@/components/ui/card";
 
 type Counts = {
@@ -484,7 +484,7 @@ export default function HomePage() {
               rel="noreferrer"
               className="inline-flex w-fit items-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-ink-foreground transition hover:opacity-90"
             >
-              <Linkedin className="size-4" /> Connect on LinkedIn <ArrowRight className="size-4" />
+              Connect on LinkedIn <ArrowRight className="size-4" />
             </a>
           </div>
         </Card>
