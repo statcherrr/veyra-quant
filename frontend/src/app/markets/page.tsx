@@ -167,6 +167,7 @@ function MarketsContent() {
   const [addSymbol, setAddSymbol] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [recentSymbols, setRecentSymbols] = useState<string[]>([]);
 
   const [query, setQuery] = useState("");
   const [assetClass, setAssetClass] = useState("all");
@@ -181,15 +182,50 @@ function MarketsContent() {
 
   useEffect(() => {
     let cancelled = false;
-    getJson<{ items?: Instrument[] } | Instrument[]>("/v1/markets/")
-      .then((json) => {
+    async function loadInstruments() {
+      try {
+        const json = await getJson<{ items?: Instrument[] } | Instrument[]>("/v1/markets/");
+        let items = Array.isArray(json) ? json : (json.items ?? []);
+        const saved = (() => {
+          try {
+            const parsed = JSON.parse(window.localStorage.getItem("veyra:market-history:v1") ?? "[]");
+            return Array.isArray(parsed)
+              ? parsed.filter((value): value is string => typeof value === "string").map((value) => value.toUpperCase()).slice(0, 30)
+              : [];
+          } catch {
+            return [];
+          }
+        })();
         if (cancelled) return;
-        const items = Array.isArray(json) ? json : (json.items ?? []);
-        setList({ status: "ok", data: items });
-      })
-      .catch((e: Error) => {
-        if (!cancelled) setList({ status: "error", message: e.message });
-      });
+        setRecentSymbols(saved);
+
+        // Render's free filesystem can be ephemeral. Re-register locally remembered
+        // tickers if the server catalogue was reset, then reload the authoritative list.
+        const existing = new Set(items.map((item) => item.symbol.toUpperCase()));
+        let restored = false;
+        for (const symbol of saved) {
+          if (existing.has(symbol)) continue;
+          try {
+            const response = await fetch("/v1/markets/", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Accept: "application/json" },
+              body: JSON.stringify({ symbol }),
+            });
+            if (response.ok || response.status === 409) restored = true;
+          } catch {
+            // Keep the local history even if the provider is temporarily unavailable.
+          }
+        }
+        if (restored) {
+          const refreshed = await getJson<{ items?: Instrument[] } | Instrument[]>("/v1/markets/");
+          items = Array.isArray(refreshed) ? refreshed : (refreshed.items ?? []);
+        }
+        if (!cancelled) setList({ status: "ok", data: items });
+      } catch (e) {
+        if (!cancelled) setList({ status: "error", message: (e as Error).message });
+      }
+    }
+    void loadInstruments();
     return () => {
       cancelled = true;
     };
@@ -227,19 +263,39 @@ function MarketsContent() {
     [instruments],
   );
 
-  const filtered = instruments.filter((i) => {
-    const q = query.trim().toLowerCase();
-    const matchQ = !q || i.symbol.toLowerCase().includes(q) || i.name.toLowerCase().includes(q);
-    const matchC = assetClass === "all" || i.asset_class === assetClass;
-    return matchQ && matchC;
-  });
+  const filtered = instruments
+    .filter((i) => {
+      const q = query.trim().toLowerCase();
+      const matchQ = !q || i.symbol.toLowerCase().includes(q) || i.name.toLowerCase().includes(q);
+      const matchC = assetClass === "all" || i.asset_class === assetClass;
+      return matchQ && matchC;
+    })
+    .sort((a, b) => {
+      const ai = recentSymbols.indexOf(a.symbol.toUpperCase());
+      const bi = recentSymbols.indexOf(b.symbol.toUpperCase());
+      if (ai === -1 && bi === -1) return a.symbol.localeCompare(b.symbol);
+      if (ai === -1) return 1;
+      if (bi === -1) return -1;
+      return ai - bi;
+    });
 
   const last = bars[bars.length - 1];
   const prev = bars[bars.length - 2];
   const change = last && prev && prev.close !== 0 ? ((last.close - prev.close) / prev.close) * 100 : null;
 
-  const select = (s: string) =>
-    router.replace(`${pathname}?symbol=${encodeURIComponent(s)}`, { scroll: false });
+  const select = (s: string) => {
+    const normalized = s.trim().toUpperCase();
+    setRecentSymbols((current) => {
+      const next = [normalized, ...current.filter((item) => item !== normalized)].slice(0, 30);
+      try {
+        window.localStorage.setItem("veyra:market-history:v1", JSON.stringify(next));
+      } catch {
+        // The market chart still works when browser storage is unavailable.
+      }
+      return next;
+    });
+    router.replace(`${pathname}?symbol=${encodeURIComponent(normalized)}`, { scroll: false });
+  };
 
   async function addInstrument() {
     const symbol = addSymbol.trim().toUpperCase();
