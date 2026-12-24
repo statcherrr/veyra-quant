@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Play } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { completeOnboardingStep } from "@/lib/onboarding";
 import { Loader } from "@/components/ui/loader";
 import { strategyLabel } from "@/lib/format";
 import { EquityChart } from "@/components/chart/equity-chart";
@@ -198,6 +199,7 @@ export default function BacktestingPage() {
         risk_free_rate: num(riskFree, "Risk-free rate") / 100,
       };
       setResult(await api<Result>("/v1/backtesting/run", { method: "POST", body: JSON.stringify(body) }));
+      completeOnboardingStep("4");
     } catch (e) {
       setRunError((e as Error).message);
     } finally {

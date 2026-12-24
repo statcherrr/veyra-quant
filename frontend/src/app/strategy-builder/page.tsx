@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { completeOnboardingStep } from "@/lib/onboarding";
 import { Loader } from "@/components/ui/loader";
 import { strategyLabel } from "@/lib/format";
 
@@ -94,7 +95,7 @@ export default function StrategyBuilderPage() {
             {items.map((s) => (
               <button
                 key={s.id}
-                onClick={() => setSelected(s.name)}
+                onClick={() => { setSelected(s.name); completeOnboardingStep("3"); }}
                 className={`w-full rounded-2xl px-4 py-3 text-left text-sm transition ${
                   s.name === selected ? "bg-ink text-ink-foreground" : "hover:bg-card-muted"
                 }`}

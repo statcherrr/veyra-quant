@@ -223,19 +223,7 @@ export default function HomePage() {
     }
   }, []);
 
-  function toggleStep(stepId: string) {
-    setCompletedSteps((current) => {
-      const next = current.includes(stepId)
-        ? current.filter((item) => item !== stepId)
-        : [...current, stepId];
-      try {
-        window.localStorage.setItem("veyra:onboarding-completed:v1", JSON.stringify(next));
-      } catch {
-        // Completion still updates for the current session if storage is unavailable.
-      }
-      return next;
-    });
-  }
+
 
   async function startDemoWorkflow() {
     setDemoLoading(true);
@@ -382,9 +370,8 @@ export default function HomePage() {
         <p className="mt-3 max-w-2xl text-sm text-muted">Follow the steps in order the first time. A tick means your workspace already has that step done.</p>
         <ol className="mt-8 space-y-4">
           {STEPS.map((s, i) => {
-            const state = s.done ? s.done(counts) : null;
             const stepId = String(i + 1);
-            const isDone = state === true || completedSteps.includes(stepId);
+            const isDone = completedSteps.includes(stepId);
             return (
               <li key={s.title}>
                 <Card variant="white" className="flex flex-col gap-4 md:flex-row md:items-start">
@@ -413,14 +400,6 @@ export default function HomePage() {
                           {s.also.cta}
                         </Link>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => toggleStep(stepId)}
-                        aria-pressed={isDone}
-                        className={ghostBtn}
-                      >
-                        {isDone ? "Undo completion" : "Mark complete"}
-                      </button>
                     </div>
                   </div>
                 </Card>

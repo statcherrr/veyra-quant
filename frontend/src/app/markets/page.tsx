@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { PriceChart, type Bar } from "@/components/chart/price-chart";
+import { completeOnboardingStep } from "@/lib/onboarding";
 
 type Instrument = {
   symbol: string;
@@ -243,7 +244,7 @@ function MarketsContent() {
       `/v1/markets/${encodeURIComponent(symbol)}/history?interval=${interval}&range=${range}`,
     )
       .then((data) => {
-        if (!cancelled) setHistory({ status: "ok", data });
+        if (!cancelled) { setHistory({ status: "ok", data }); if (data.bars.length > 0) completeOnboardingStep("1"); }
       })
       .catch((e: Error) => {
         if (!cancelled) setHistory({ status: "error", message: e.message });
@@ -313,6 +314,7 @@ function MarketsContent() {
         const detail = (body as { detail?: unknown } | null)?.detail;
         throw new Error(typeof detail === "string" ? detail : `Request failed (${r.status})`);
       }
+      completeOnboardingStep("1");
       setAddSymbol("");
       setQuery("");
       setAssetClass("all");

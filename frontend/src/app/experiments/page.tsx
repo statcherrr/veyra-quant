@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Play } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { completeOnboardingStep } from "@/lib/onboarding";
 import { Loader } from "@/components/ui/loader";
 import { MultiChart, type Line } from "@/components/chart/multi-chart";
 import { strategyLabel } from "@/lib/format";
@@ -240,6 +241,7 @@ function ExperimentsContent() {
       };
       setRunning(true);
       const res = await api<Experiment>("/v1/backtesting/experiments", { method: "POST", body: JSON.stringify(body) });
+      completeOnboardingStep("7");
       setListKey((k) => k + 1);
       router.replace(`${pathname}?id=${res.id}`, { scroll: false });
     } catch (e) {

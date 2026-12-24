@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { GlyphBackground } from "@/components/glyph-background";
+import { OnboardingCompanion } from "@/components/onboarding-companion";
 
 const PRIMARY = [
   { href: "/", label: "Home" },
@@ -229,6 +230,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="relative z-10 mx-auto max-w-[1600px] px-4 pb-28 pt-28 md:pb-12 md:pl-24 md:pr-8">
         {children}
       </main>
+      <OnboardingCompanion />
     </div>
   );
 }
