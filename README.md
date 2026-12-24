@@ -29,6 +29,16 @@ The backtesting workflow is designed to make several assumptions visible:
 
 These safeguards reduce common sources of misleading backtest results, but they do not eliminate all forms of bias or guarantee that a strategy will work out of sample.
 
+### Validation and robustness
+
+- **Chronological holdout validation:** Backtesting includes a 70/30 in-sample/out-of-sample workflow. The same fixed parameters are evaluated on non-overlapping earlier and later windows; the later window is not used to select those parameters. This is a single holdout test, not walk-forward optimization.
+- **Parameter sensitivity:** Experiments can sweep one parameter or compare strategy variants on a common window. Selecting the best result from that same window introduces selection bias; the winner should be evaluated on a separate holdout.
+- **Regime context:** Regime Explorer classifies historical market states. Its output is descriptive context, not proof that a strategy is robust across regimes.
+- **Execution assumptions:** Position size is a fraction of available cash committed per entry. Commission and slippage are modeled per side. Daily, weekly and monthly annualization use 252, 52 and 12 periods per year respectively; these conventions are not suitable for every 24/7 market.
+- **Risk-free rate:** The annual input is converted to a per-bar rate for Sharpe and Sortino calculations. Results depend on the selected assumption.
+- **Corporate actions and survivorship:** Yahoo Finance history is requested with adjusted prices (auto_adjust=True), which incorporates provider adjustments for splits and distributions. The platform does not currently maintain point-in-time constituent universes or delisted securities, so survivorship bias can remain in universe-level research.
+- **Data gaps and revisions:** Incomplete OHLC bars are skipped; provider coverage, stale cache windows, missing observations and later vendor revisions can affect results. A successful fetch is not a guarantee of complete point-in-time data.
+
 ## Architecture
 
 ```text

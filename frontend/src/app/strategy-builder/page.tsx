@@ -32,7 +32,9 @@ export default function StrategyBuilderPage() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/v1/backtesting/strategy-params")
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    fetch("/v1/backtesting/strategy-params", { signal: controller.signal })
       .then(async (r) => {
         if (!r.ok) throw new Error(`Request failed (${r.status})`);
         return (await r.json()) as { items: StrategyInfo[] };
@@ -45,11 +47,13 @@ export default function StrategyBuilderPage() {
       })
       .catch((e: Error) => {
         if (cancelled) return;
-        setError(e.message);
+        setError(controller.signal.aborted ? "The request timed out. Check the connection and retry." : e.message);
         setState("error");
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
   }, []);
 

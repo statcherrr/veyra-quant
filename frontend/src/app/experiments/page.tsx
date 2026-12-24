@@ -66,7 +66,17 @@ const yearsAgo = (y: number) => {
 };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init });
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20000);
+  let r: Response;
+  try {
+    r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init, signal: init?.signal ?? controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("The request timed out after 20 seconds. Check the connection and try again.");
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
   const body: unknown = await r.json().catch(() => null);
   if (!r.ok) {
     const detail = (body as { detail?: unknown } | null)?.detail;
@@ -308,11 +318,19 @@ function ExperimentsContent() {
 
             <Field label="Name"><input className={inputCls} value={name} placeholder={autoName} onChange={(e) => setName(e.target.value)} /></Field>
 
-            <Field label="Instrument">
-              <select className={inputCls} value={instrumentId ?? ""} onChange={(e) => setInstrumentId(Number(e.target.value))}>
-                {instruments.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>)}
-              </select>
-            </Field>
+            {instruments.length === 0 ? (
+              <div className="rounded-2xl bg-card-muted p-4 text-sm">
+                <p className="font-medium">Add an instrument to begin</p>
+                <p className="mt-1 text-xs text-muted">Experiments compare real backtests. Add an instrument in Markets before running a comparison.</p>
+                <Link href="/markets" className="mt-3 inline-flex rounded-full bg-ink px-4 py-2 text-xs font-semibold text-ink-foreground">Open Markets</Link>
+              </div>
+            ) : (
+              <Field label="Instrument">
+                <select className={inputCls} value={instrumentId ?? ""} onChange={(e) => setInstrumentId(Number(e.target.value))}>
+                  {instruments.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>)}
+                </select>
+              </Field>
+            )}
 
             {mode === "sweep" && sweepStrategy && (
               <div className="space-y-3 rounded-2xl border border-border p-3">
