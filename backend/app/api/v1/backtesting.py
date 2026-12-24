@@ -686,10 +686,17 @@ def validate_out_of_sample(req: OutOfSampleRequest, db: Session = Depends(get_db
     span_days = (req.end_date - req.start_date).days
     split_date = req.start_date + timedelta(days=int(span_days * req.train_fraction))
     test_start = split_date + timedelta(days=1)
-    if (split_date - req.start_date).days < 60 or (req.end_date - test_start).days < 60:
+    minimum_days = {"1d": 60, "1wk": 240, "1mo": 900}[req.interval]
+    if (
+        (split_date - req.start_date).days < minimum_days
+        or (req.end_date - test_start).days < minimum_days
+    ):
         raise HTTPException(
             status_code=422,
-            detail="Choose a longer date range so both chronological segments have enough observations.",
+            detail=(
+                f"Choose a longer date range for {req.interval} bars. "
+                f"Each segment needs at least about {minimum_days} calendar days to support 30 observations."
+            ),
         )
 
     common = req.dict(exclude={"train_fraction"})
