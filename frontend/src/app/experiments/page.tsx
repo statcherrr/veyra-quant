@@ -318,11 +318,19 @@ function ExperimentsContent() {
 
             <Field label="Name"><input className={inputCls} value={name} placeholder={autoName} onChange={(e) => setName(e.target.value)} /></Field>
 
-            <Field label="Instrument">
-              <select className={inputCls} value={instrumentId ?? ""} onChange={(e) => setInstrumentId(Number(e.target.value))}>
-                {instruments.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>)}
-              </select>
-            </Field>
+            {instruments.length === 0 ? (
+              <div className="rounded-2xl bg-card-muted p-4 text-sm">
+                <p className="font-medium">Add an instrument to begin</p>
+                <p className="mt-1 text-xs text-muted">Experiments compare real backtests. Add an instrument in Markets before running a comparison.</p>
+                <Link href="/markets" className="mt-3 inline-flex rounded-full bg-ink px-4 py-2 text-xs font-semibold text-ink-foreground">Open Markets</Link>
+              </div>
+            ) : (
+              <Field label="Instrument">
+                <select className={inputCls} value={instrumentId ?? ""} onChange={(e) => setInstrumentId(Number(e.target.value))}>
+                  {instruments.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>)}
+                </select>
+              </Field>
+            )}
 
             {mode === "sweep" && sweepStrategy && (
               <div className="space-y-3 rounded-2xl border border-border p-3">
