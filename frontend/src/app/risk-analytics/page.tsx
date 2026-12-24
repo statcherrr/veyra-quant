@@ -126,6 +126,24 @@ function Histogram({ bins }: { bins: Risk["histogram"] }) {
   );
 }
 
+function HoldingHistogram({ bins }: { bins: Risk["trade_analysis"]["holding_histogram"] }) {
+  if (bins.length === 0) return <p className="text-xs text-muted">Not enough closed trades to show a distribution.</p>;
+  const max = Math.max(1, ...bins.map((b) => b.count));
+  return (
+    <div className="space-y-2">
+      {bins.map((bin, index) => (
+        <div key={index} className="flex items-center gap-3 text-xs">
+          <span className="num w-24 shrink-0 text-muted">{Math.round(bin.lo)}–{Math.round(bin.hi)} bars</span>
+          <div className="h-2 flex-1 overflow-hidden rounded-full bg-card-muted">
+            <div className="h-full rounded-full bg-accent" style={{ width: `${(bin.count / max) * 100}%` }} />
+          </div>
+          <span className="num w-7 text-right">{bin.count}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function RiskContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -306,7 +324,7 @@ function RiskContent() {
             </div>
             <div className="mt-5 grid gap-5 md:grid-cols-2">
               <div><h4 className="mb-2 text-sm font-medium">Closed-trade return distribution</h4><Histogram bins={risk.data.trade_analysis.return_histogram} /></div>
-              <div><h4 className="mb-2 text-sm font-medium">Holding-period distribution (bars)</h4><Histogram bins={risk.data.trade_analysis.holding_histogram} /></div>
+              <div><h4 className="mb-2 text-sm font-medium">Holding-period distribution (bars)</h4><HoldingHistogram bins={risk.data.trade_analysis.holding_histogram} /></div>
             </div>
           </Card>
 
