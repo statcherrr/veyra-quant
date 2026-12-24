@@ -66,7 +66,17 @@ const yearsAgo = (y: number) => {
 };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init });
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20000);
+  let r: Response;
+  try {
+    r = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init, signal: init?.signal ?? controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("The request timed out after 20 seconds. Check the connection and try again.");
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
   const body: unknown = await r.json().catch(() => null);
   if (!r.ok) {
     const detail = (body as { detail?: unknown } | null)?.detail;
