@@ -328,7 +328,7 @@ export default function BacktestingPage() {
 
             <button
               onClick={run}
-              disabled={running || !strategy || instrumentId === null}
+              disabled={running || validationRunning || !strategy || instrumentId === null}
               className="flex w-full items-center justify-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-ink-foreground transition hover:opacity-90 disabled:opacity-50"
             >
               <Play className="size-4" />
