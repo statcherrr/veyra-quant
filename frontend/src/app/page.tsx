@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowRight, Check, ChevronDown } from "lucide-react";
 import { Card } from "@/components/ui/card";
 
@@ -208,7 +209,44 @@ const ghostBtn =
   "glass inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition hover:opacity-90";
 
 export default function HomePage() {
+  const router = useRouter();
   const [counts, setCounts] = useState<Counts>({ instruments: null, strategies: null, backtests: null, experiments: null });
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
+
+  async function startDemoWorkflow() {
+    setDemoLoading(true);
+    setDemoError(null);
+    try {
+      const existing = await fetch("/v1/markets/?search=SPY&limit=100", { headers: { Accept: "application/json" } });
+      if (!existing.ok) throw new Error("Could not check the instrument catalogue.");
+      const listed = await existing.json() as { items?: { id: number; symbol: string }[] };
+      let spy = (listed.items ?? []).find((item) => item.symbol === "SPY");
+      if (!spy) {
+        const added = await fetch("/v1/markets/", {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({ symbol: "SPY" }),
+        });
+        if (!added.ok && added.status !== 409) {
+          const body = await added.json().catch(() => null) as { detail?: unknown } | null;
+          throw new Error(typeof body?.detail === "string" ? body.detail : "Could not prepare the sample instrument.");
+        }
+        if (added.ok) spy = await added.json() as { id: number; symbol: string };
+        else {
+          const refreshed = await fetch("/v1/markets/?search=SPY&limit=100", { headers: { Accept: "application/json" } });
+          const data = await refreshed.json() as { items?: { id: number; symbol: string }[] };
+          spy = (data.items ?? []).find((item) => item.symbol === "SPY");
+        }
+      }
+      if (!spy) throw new Error("SPY could not be found after setup. Try adding it from Markets.");
+      router.push("/backtesting?symbol=SPY&strategy=ma_crossover&demo=1");
+    } catch (e) {
+      setDemoError((e as Error).message || "Could not start the sample workflow.");
+    } finally {
+      setDemoLoading(false);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -239,9 +277,10 @@ export default function HomePage() {
             Veyra Quant is a research workspace for rule-based trading. Choose an instrument and a strategy, replay it over real historical prices, and see both what it would have earned and how much it would have hurt along the way.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/backtesting" className={primaryBtn}>
-              Run a backtest <ArrowRight className="size-4" />
-            </Link>
+            <button type="button" onClick={startDemoWorkflow} disabled={demoLoading} className={primaryBtn + " disabled:opacity-60"}>
+              {demoLoading ? "Preparing sample…" : "Try a sample backtest"} <ArrowRight className="size-4" />
+            </button>
+            <Link href="/backtesting" className={ghostBtn}>Open Backtesting</Link>
             <a href="#guide" className={ghostBtn}>Read the guide</a>
           </div>
           <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted">
@@ -252,21 +291,20 @@ export default function HomePage() {
         </Card>
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          {(
-            [
-              ["Instruments", counts.instruments],
-              ["Strategies", counts.strategies],
-              ["Saved backtests", counts.backtests],
-              ["Experiments", counts.experiments],
-            ] as const
-          ).map(([label, n]) => (
+          {([
+            ["Research tools", "8", "One connected workflow"],
+            ["Built-in strategies", "7", "Transparent rules and parameters"],
+            ["Bar intervals", "3", "Daily, weekly and monthly"],
+            ["Live execution", "Off", "Simulation and research only"],
+          ] as const).map(([label, value, detail]) => (
             <Card key={label} variant="muted" className="p-5">
               <div className="text-xs text-muted">{label}</div>
-              <div className="num mt-1 text-3xl font-semibold">{show(n)}</div>
+              <div className="mt-1 text-2xl font-semibold">{value}</div>
+              <div className="mt-1 text-xs text-muted">{detail}</div>
             </Card>
           ))}
         </div>
-        <p className="text-center text-xs text-muted">Live counts from your own workspace.</p>
+        <p className="text-center text-xs text-muted">Platform capabilities, not user activity or fabricated performance results.</p>
       </section>
 
       <section>
@@ -427,7 +465,8 @@ export default function HomePage() {
               Browse markets
             </Link>
           </div>
-          <p className="mt-8 text-xs opacity-60">Veyra Quant is a research and simulation tool. Nothing here is financial advice.</p>
+          {demoError && <p role="alert" className="mt-4 text-sm text-negative">{demoError}</p>}
+          <p className="mt-8 text-xs opacity-60">The sample uses live historical market data and creates no backtest until you press Run. Veyra is a research and simulation tool, not investment advice.</p>
         </Card>
       </section>
     </div>
