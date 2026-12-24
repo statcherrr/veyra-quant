@@ -101,6 +101,8 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "po
   );
 }
 
+type ValidationResult = { split_date: string; in_sample: Result; out_of_sample: Result; interpretation: string };
+
 export default function BacktestingPage() {
   const [strategies, setStrategies] = useState<StrategyInfo[]>([]);
   const [instruments, setInstruments] = useState<Instrument[]>([]);
@@ -122,6 +124,8 @@ export default function BacktestingPage() {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [validation, setValidation] = useState<ValidationResult | null>(null);
+  const [validationRunning, setValidationRunning] = useState(false);
 
   useEffect(() => {
     const now = new Date();
@@ -198,6 +202,45 @@ export default function BacktestingPage() {
       setRunError((e as Error).message);
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function runValidation() {
+    if (!strategy || instrumentId === null) return;
+    setValidationRunning(true);
+    setRunError(null);
+    setValidation(null);
+    try {
+      const numericParams: Record<string, number> = {};
+      for (const [k, v] of Object.entries(params)) {
+        const n = Number(v);
+        if (v.trim() === "" || !Number.isFinite(n)) throw new Error(`Parameter "${k}" must be a number`);
+        numericParams[k] = n;
+      }
+      const num = (v: string, name: string) => {
+        const n = Number(v);
+        if (v.trim() === "" || !Number.isFinite(n)) throw new Error(`${name} must be a number`);
+        return n;
+      };
+      const body = {
+        strategy_id: strategy.id,
+        instrument_id: instrumentId,
+        interval,
+        start_date: start,
+        end_date: end,
+        params: numericParams,
+        initial_capital: num(capital, "Initial capital"),
+        commission_pct: num(commission, "Commission") / 100,
+        slippage_pct: num(slippage, "Slippage") / 100,
+        position_size: num(positionSize, "Position size") / 100,
+        risk_free_rate: num(riskFree, "Risk-free rate") / 100,
+        train_fraction: 0.7,
+      };
+      setValidation(await api<ValidationResult>("/v1/backtesting/validate", { method: "POST", body: JSON.stringify(body) }));
+    } catch (e) {
+      setRunError((e as Error).message);
+    } finally {
+      setValidationRunning(false);
     }
   }
 
@@ -283,10 +326,42 @@ export default function BacktestingPage() {
               <Play className="size-4" />
               {running ? "Running…" : "Run backtest"}
             </button>
+            <button
+              onClick={runValidation}
+              disabled={running || validationRunning || !strategy || instrumentId === null || !start || !end}
+              className="flex w-full items-center justify-center gap-2 rounded-full border border-border px-5 py-3 text-sm font-semibold transition hover:bg-card-muted disabled:opacity-50"
+            >
+              {validationRunning ? "Testing holdout…" : "Run 70/30 out-of-sample test"}
+            </button>
+            <p className="text-xs text-muted">Uses the same fixed parameters on an earlier 70% window and a later 30% holdout. Both segments are saved as separate backtests.</p>
             {runError && <p className="rounded-2xl bg-negative/10 p-3 text-sm text-negative">{runError}</p>}
           </Card>
 
           <div className="space-y-6">
+            {validationRunning && <Card variant="white"><Loader label="Running in-sample and out-of-sample windows" /></Card>}
+            {validation && (
+              <Card variant="white" className="space-y-4">
+                <div>
+                  <h2 className="text-lg font-semibold">Chronological holdout validation</h2>
+                  <p className="text-xs text-muted">Split at {validation.split_date}. Same parameters; no parameter fitting is performed by this test.</p>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {([["In-sample", validation.in_sample], ["Out-of-sample", validation.out_of_sample]] as const).map(([label, segment]) => (
+                    <div key={label} className="rounded-2xl bg-card-muted p-4">
+                      <p className="text-sm font-semibold">{label}</p>
+                      <p className="num mt-1 text-xs text-muted">{segment.run.start} → {segment.run.end} · {segment.run.bars} bars · backtest #{segment.id}</p>
+                      <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
+                        <div><p className="text-xs text-muted">Return</p><p className="num font-semibold">{pct(segment.metrics.total_return)}</p></div>
+                        <div><p className="text-xs text-muted">Sharpe</p><p className="num font-semibold">{ratio(segment.metrics.sharpe_ratio)}</p></div>
+                        <div><p className="text-xs text-muted">Max DD</p><p className="num font-semibold">{pct(segment.metrics.max_drawdown)}</p></div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs leading-relaxed text-muted">{validation.interpretation}</p>
+                <p className="text-xs text-muted">This is one holdout evaluation, not walk-forward optimization. A single split does not remove selection bias or guarantee future performance.</p>
+              </Card>
+            )}
             {!result && !running && (
               <Card variant="white" className="p-10 text-center">
                 <p className="font-medium">No results yet</p>
