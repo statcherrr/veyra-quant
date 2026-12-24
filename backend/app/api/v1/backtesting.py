@@ -692,7 +692,7 @@ def validate_out_of_sample(req: OutOfSampleRequest, db: Session = Depends(get_db
             detail="Choose a longer date range so both chronological segments have enough observations.",
         )
 
-    common = req.model_dump(exclude={"train_fraction"})
+    common = req.dict(exclude={"train_fraction"})
     in_sample = run_backtest_endpoint(
         BacktestRunRequest(**{**common, "start_date": req.start_date, "end_date": split_date}),
         db,
